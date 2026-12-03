@@ -1,5 +1,6 @@
 import { CheckCircle2, RotateCcw } from "lucide-react";
 import type { RepairRecord } from "../types";
+import { hasProseWords } from "../lib/math";
 import { MathText } from "./MathText";
 
 interface SuccessScreenProps {
@@ -32,16 +33,22 @@ export function SuccessScreen({
         </h2>
         <p className="mt-2 font-serif text-lg text-ink/90">{message}</p>
 
-        {/* Original equation & verified final roots */}
+        {/* Original question & verified final result */}
         <div className="mt-6 grid gap-3 rounded-lg border border-rule bg-paper/80 p-4 sm:grid-cols-2">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-graphite">Original equation</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-graphite">Original question</p>
             <div className="mt-1.5 text-lg text-ink">
-              <MathText value={problem} />
+              {!hasProseWords(problem) ? (
+                <MathText value={problem} />
+              ) : (
+                <p className="font-serif text-base text-ink">{problem}</p>
+              )}
             </div>
           </div>
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-tick">Verified roots</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-tick">
+              {finalRoots.includes("=") ? "Verified roots" : "Verified result"}
+            </p>
             <div className="mt-1.5 text-lg text-ink">
               <MathText value={finalRoots} />
             </div>

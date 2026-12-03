@@ -7,10 +7,11 @@ from uuid import uuid4
 from pydantic import BaseModel
 
 from app.llm import LocalModel
-from app.models import SUPPORTED_TOPICS, Transcription, VerificationReport
+from app.models import SUPPORTED_TOPICS, StudentStep, Transcription, VerificationReport
 from app.verifier.bounded import bounded
 from app.verifier.parse import pi_override
 from app.verifier.steps import _parse_kind, check_final, check_transition, verify_steps
+from app.verifier.triangle import verify_triangle
 
 from .maths import Guidance, easier_probe, line_kind, prepare
 from .messages import hint
@@ -68,7 +69,7 @@ def show_hint(s: Session, model: LocalModel) -> TutorTurn:
     if s.rung == 3 and g.probe:
         pair = "prev_expr_value" in g.probe
         prompts = [g.pair["prev_expr"], g.pair["next_expr"]] if pair else [g.previous, g.current]
-        public_probe = {"value": g.probe["value"], "variable": g.variable, "prompts": prompts}
+        public_probe = {"value": g.probe["value"], "variable": g.probe.get("variable", g.variable), "prompts": prompts}
         expects = "probe_values" if pair else "probe_yesno"
     return s.turn(message, expects, public_probe)
 
@@ -87,36 +88,47 @@ def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTur
         steps=[], first_broken=None, uncertain_steps=[], final_check={"status": "uncertain"})
     pi_approx = pi_override(notebook.problem.raw) or pi_override(notebook.notes)
     problem_kind = bounded(_parse_kind, notebook.problem.normalized) if notebook.problem.legibility == "clear" else None
-    initial_anchor = notebook.problem.normalized if problem_kind == "equation" else ""
+    initial_anchor = notebook.problem.normalized if problem_kind in {"equation", "expression"} else ""
     s = Session(notebook, report, anchor=initial_anchor, origin=initial_anchor, pi_approx=pi_approx)
     if notebook.problem.topic not in SUPPORTED_TOPICS:
         s.status = "out_of_scope"
-        return s, s.turn("I can check single-variable equations right now. Could you upload a photo of one?", "none")
+        return s, s.turn("I can check single-variable equations and expressions right now. Could you upload a photo of one?", "none")
     if notebook.problem.legibility == "unclear":
         s.index = 0
         return s, ask_uncertain(s)
     target = report.first_broken or next(iter(report.uncertain_steps), None)
-    for step in notebook.steps:
+    for step, result in zip(notebook.steps, report.steps):
         step_text = step.normalized.strip() or step.raw.strip()
         if step.index == target:
             s.index = target
             if target == report.first_broken:
-                result = next(item for item in report.steps if item.index == target)
                 s.guide = bounded(prepare, s.anchor, step_text, s.origin or s.anchor,
                                   s.anchor_index, target, result.reason_code, result.facts, s.pi_approx)
                 if s.guide:
                     s.status = "tutoring"
                     return s, show_hint(s, model)
             return s, ask_uncertain(s)
+        if result.facts.get("identity_note") or result.facts.get("prose_setup"):
+            continue
+        if result.facts.get("triangle") and step.legibility == "clear":
+            s.anchor, s.anchor_index = step_text, step.index
+            continue
         if step.legibility == "clear":
             step_kind = bounded(_parse_kind, step_text)
             if step_kind:
-                s.anchor, s.anchor_index = step_text, step.index
-                if not s.origin and step_kind == "equation":
-                    s.origin = step_text
+                next_anchor = str(result.facts["next_anchor"]) if "next_anchor" in result.facts else step_text
+                s.anchor, s.anchor_index = next_anchor, step.index
+                if not s.origin and step_kind in {"equation", "expression"}:
+                    s.origin = next_anchor
     if report.final_check.status == "ok":
         s.status = "solved"
-        return s, s.turn("Your roots check out in the original equation.", "none")
+        if any(r.facts.get("triangle") for r in report.steps):
+            msg = "Your right-triangle ratios and final value check out."
+        elif bounded(_parse_kind, s.origin) == "expression":
+            msg = "Your final expression matches the original."
+        else:
+            msg = "Your roots check out in the original equation."
+        return s, s.turn(msg, "none")
     if report.final_check.status == "broken":
         return s, s.turn("Re-check your last line against the original equation.", "next_line")
     return s, s.turn("What is your next line?", "next_line")
@@ -149,18 +161,20 @@ def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
             step.raw = step.normalized = text
             step.legibility = "clear"
             return recheck(s, updated, model)
+    if any(r.facts.get("triangle") for r in s.report.steps) and s.index is not None:
+        return _repair_triangle(s, text, model)
     result = check_transition(s.anchor, text, pi_approx=s.pi_approx)
     s.verdict = result.status
     if result.status == "uncertain":
         return s.turn("I couldn't verify that reading. Could you retype your line?", "corrected_line")
     if result.status == "broken":
         return stall(s, model)
-    # An unrelated true arithmetic chain cannot repair an equation.
+    # An unrelated true arithmetic chain cannot repair an equation or bare expression.
     origin = s.origin or s.anchor
-    if s.guide and ((bounded(line_kind, text, origin) == "chain") !=
-                    (s.guide.reason == "arithmetic_slip")):
+    submitted_kind = bounded(line_kind, text, origin)
+    if s.guide and ((submitted_kind == "chain") != (s.guide.reason == "arithmetic_slip" and not s.guide.is_equation and bounded(_parse_kind, s.guide.current) == "chain")):
         return stall(s, model)
-    if s.guide and s.guide.reason == "arithmetic_slip":
+    if s.guide and s.guide.reason == "arithmetic_slip" and bounded(_parse_kind, s.guide.current) == "chain":
         if not arithmetic_repair(s.guide, text):
             return stall(s, model)
     elif text.replace(" ", "") == s.anchor.replace(" ", ""):
@@ -169,6 +183,33 @@ def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
     if bounded(line_kind, text, origin) == "roots" and check_final(origin, text, pi_approx=s.pi_approx).status == "ok":
         s.status = "solved"
         return s.turn("That step checks out, and your roots verify in the original equation.", "none")
+    s.status = "repaired"
+    return s.turn("That step checks out. What is your next line?", "next_line")
+
+
+def _repair_triangle(s: Session, text: str, model: LocalModel) -> TutorTurn:
+    """Re-verify a student's repaired step inside a right-triangle SOH-CAH-TOA proof."""
+    updated = s.notebook.model_copy(deep=True)
+    updated.steps = [step for step in updated.steps if step.index <= s.index]
+    target = next((step for step in updated.steps if step.index == s.index), None)
+    if target is None:
+        return stall(s, model)
+    target.raw = target.normalized = text
+    target.legibility = "clear"
+    updated.final_answer = None
+    rep = verify_triangle(updated, confirmed=True)
+    step_res = next((r for r in rep.steps if r.index == s.index), None) if rep else None
+    if step_res is None or step_res.status == "uncertain":
+        s.verdict = "uncertain"
+        return s.turn("I couldn't verify that reading. Could you retype your line?", "corrected_line")
+    s.verdict = step_res.status
+    if step_res.status == "broken":
+        return stall(s, model)
+    s.notebook, s.report = updated, rep
+    s.anchor, s.anchor_index = text, s.index
+    if rep.final_check.status == "ok":
+        s.status = "solved"
+        return s.turn("That step checks out, and your final value verifies.", "none")
     s.status = "repaired"
     return s.turn("That step checks out. What is your next line?", "next_line")
 
@@ -188,6 +229,31 @@ def recheck(s: Session, updated: Transcription, model: LocalModel) -> TutorTurn:
 
 def continue_line(s: Session, text: str, model: LocalModel) -> TutorTurn:
     s.status = "continuing"
+    if any(r.facts.get("triangle") for r in s.report.steps):
+        updated = s.notebook.model_copy(deep=True)
+        next_idx = len(updated.steps) + 1
+        updated.steps.append(StudentStep(index=next_idx, raw=text, normalized=text, legibility="clear", alt_readings=[]))
+        updated.final_answer = None
+        rep = verify_triangle(updated, confirmed=True)
+        step_res = rep.steps[-1] if rep and rep.steps else None
+        s.verdict = step_res.status if step_res else "uncertain"
+        if step_res and step_res.status == "ok":
+            s.notebook, s.report = updated, rep
+            s.anchor, s.anchor_index, s.index = text, next_idx, None
+            if rep.final_check.status == "ok":
+                s.status = "solved"
+                return s.turn("Your right-triangle ratios and final value check out.", "none")
+            return s.turn("That follows. What is your next line?", "next_line")
+        if step_res and step_res.status == "broken":
+            s.notebook, s.report = updated, rep
+            s.index, s.rung = next_idx, 1
+            s.stalls = s.micro = s.arithmetic_errors = 0
+            s.guide = bounded(prepare, s.anchor, text, s.origin or s.anchor, s.anchor_index,
+                              next_idx, step_res.reason_code, step_res.facts, s.pi_approx)
+            if s.guide:
+                s.status = "tutoring"
+                return show_hint(s, model)
+        return s.turn("I can't verify that line yet. Could you retype it?", "next_line")
     original = s.origin or s.anchor
     kind = bounded(line_kind, text, original)
     if kind == "roots":

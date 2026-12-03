@@ -37,10 +37,10 @@ def _safe(message: str, g: Guidance) -> bool:
 
     var = sp.Symbol(g.variable, real=True)
     scan_text = normalize_math_symbols(message)
-    # Match full expressions including sqrt, pi, superscripts (normalised to ^2/^3) and products.
-    # Word boundaries around sqrt/pi prevent English words like "pick" or "topic" from matching.
+    # Match full expressions including sqrt, pi, trig, theta, superscripts and products.
+    # Word boundaries around function/constant names prevent English words like "pick" or "tangent" from matching.
     token = (
-        rf"(?:(?<![a-z])sqrt(?![a-z])|(?<![a-z])pi(?![a-z])|\d+(?:\.\d+)?"
+        rf"(?:(?<![a-z])(?:sqrt|pi|sin|cos|tan|sec|csc|cot|theta)(?![a-z])|\d+(?:\.\d+)?"
         rf"|(?<![a-z]){re.escape(g.variable)}(?![a-z])|[+*/^()-])"
     )
     fragments: list[tuple[re.Match[str], sp.Expr]] = []
@@ -81,16 +81,16 @@ def _safe(message: str, g: Guidance) -> bool:
         return True
 
     target = parse_expression(g.corrected_side, var).doit()
+    own_sides = _student_sides(g, var)
     if not target.free_symbols:
-        # Constant targets (e.g. 18, 4*sqrt(2), 6*pi): reject even without "=", except line numbers,
+        # Constant targets (e.g. 18, 4*sqrt(2), 6*pi, 1/2): reject even without "=", except line numbers,
         # the allowed probe value, or values already present in the student's own lines.
-        own_sides = _student_sides(g, var)
         probe_val = g.probe.get("value")
         probe_expr = None
         if probe_val is not None:
             try:
                 probe_expr = parse_expression(str(probe_val), var).doit()
-            except (ValueError, TypeError, SyntaxError):
+            except Exception:
                 probe_expr = None
 
         for match, expr in fragments:
@@ -108,8 +108,11 @@ def _safe(message: str, g: Guidance) -> bool:
             return False
         return True
 
-    # Non-constant target: allow product-form reframes like (x+3)(x+3); reject already-expanded equivalents.
+    # Non-constant target: allow product-form reframes and quotes of the student's own lines;
+    # reject any other already-expanded equivalent expression (polynomial, surd, pi or trig).
     for _, expr in fragments:
+        if any(expr == s for s in own_sides):
+            continue
         if expr == sp.expand(expr) and equal_expr(expr, target):
             return False
     return True

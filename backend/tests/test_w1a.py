@@ -63,8 +63,8 @@ W1A_TRANSITIONS = [
     ("W15-guard-pi-shortcut", "2*pi*r - 4*pi = 6*pi", "r = 5", "ok", None),
     ("W16-guard-cubic-real-root", "x^3 - 8 = 0", "x = 2", "ok", None),
     ("W17-guard-surd-simplify", "x^2 = 12", "x = 2√3 or x = -2√3", "ok", None),
-    # Unparseable / unsupported (e.g. bare expression without '=' stays uncertain in W1a)
-    ("W18-bare-stays-uncertain", "x^2 - 1", "(x - 1)(x + 1)", "uncertain", None),
+    # Unparseable / unsupported (e.g. two-variable equation stays uncertain in W1)
+    ("W18-multivar-stays-uncertain", "x + y = 5", "x = 5 - y", "uncertain", None),
 ]
 
 

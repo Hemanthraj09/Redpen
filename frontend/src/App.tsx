@@ -268,7 +268,7 @@ export function App() {
               Red<span className="text-redpen">pen</span>
             </h1>
             <span className="hidden text-xs text-graphite sm:inline">
-              Class 10 equation tutor
+              Class 10 maths tutor
             </span>
           </div>
 

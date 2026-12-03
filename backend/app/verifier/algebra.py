@@ -7,6 +7,7 @@ from .parse import Line
 
 
 PI_VALUES = {"22/7": sp.Rational(22, 7), "3.14": sp.Rational(314, 100)}
+TRIG_FUNCS = (sp.sin, sp.cos, sp.tan, sp.sec, sp.csc, sp.cot)
 
 
 def _apply_pi(expr: sp.Expr, pi_approx: str | None) -> sp.Expr:
@@ -16,7 +17,10 @@ def _apply_pi(expr: sp.Expr, pi_approx: str | None) -> sp.Expr:
 
 def equal_expr(left: sp.Expr, right: sp.Expr, pi_approx: str | None = None) -> bool:
     left, right = _apply_pi(left, pi_approx), _apply_pi(right, pi_approx)
-    answer = (left - right).equals(0)
+    diff = left - right
+    if diff.has(*TRIG_FUNCS):
+        diff = sp.trigsimp(diff)
+    answer = diff.equals(0)
     if answer is None:
         raise ValueError("Undecided expression equality")
     return bool(answer)
@@ -30,7 +34,11 @@ def real_solutions(line: Line, pi_approx: str | None = None) -> sp.Set:
         domain = continuous_domain(left, line.variable, sp.S.Reals).intersect(
             continuous_domain(right, line.variable, sp.S.Reals)
         )
-        roots = sp.solveset(left - right, line.variable, domain=domain)
+        diff = sp.trigsimp(left - right) if (left - right).has(*TRIG_FUNCS) else (left - right)
+        if diff.equals(0) is True:
+            roots: sp.Set = domain
+        else:
+            roots = sp.solveset(diff, line.variable, domain=domain)
         if roots.has(sp.ConditionSet):
             raise ValueError("Undecided solution set")
         result = result.union(roots)
@@ -49,9 +57,46 @@ def step_values(line: Line, pi_approx: str | None = None) -> sp.Set:
     return real_solutions(line, pi_approx) if claimed is None else claimed
 
 
+def trig_atomic_solutions(line: Line, pi_approx: str | None = None) -> tuple[sp.Expr, sp.Set] | None:
+    """When an equation uses one trig function (e.g. cos(theta)), solve for u = f(theta).
+
+    Avoids periodic ImageSet comparisons that return None in SymPy's symmetric_difference.
+    """
+    if line.kind != "equation" or len(line.branches) != 1:
+        return None
+    left, right = (_apply_pi(e, pi_approx) for e in line.branches[0])
+    atoms = {f for f in (left - right).atoms(*TRIG_FUNCS) if f.args == (line.variable,)}
+    if len(atoms) != 1:
+        return None
+    atom = next(iter(atoms))
+    u = sp.Symbol("_u", real=True)
+    reduced = (left - right).subs(atom, u)
+    if reduced.has(line.variable):
+        return None
+    domain = sp.Interval(-1, 1) if atom.func in {sp.sin, sp.cos} else sp.S.Reals
+    roots = sp.solveset(reduced, u, domain=domain)
+    if roots.has(sp.ConditionSet):
+        return None
+    return atom, roots
+
+
 def compare_solutions(previous: Line, current: Line,
                       pi_approx: str | None = None) -> tuple[bool | None, sp.Set, sp.Set]:
     """Return equivalence and the two sets used to explain a proven mismatch."""
+    prev_trig = trig_atomic_solutions(previous, pi_approx)
+    curr_trig = trig_atomic_solutions(current, pi_approx)
+    if prev_trig and curr_trig:
+        p_atom, p_vals = prev_trig
+        c_atom, c_vals = curr_trig
+        if p_atom == c_atom:
+            return p_vals.symmetric_difference(c_vals).is_empty, p_vals, c_vals
+        # Link sin(x) = c -> cos^2(x) + c^2 = 1 (and vice versa) via the Pythagorean identity.
+        if {p_atom.func, c_atom.func} == {sp.sin, sp.cos} and isinstance(p_vals, sp.FiniteSet) and len(p_vals) == 1:
+            c_val = next(iter(p_vals))
+            implied = sp.solveset(sp.Symbol("_u", real=True) ** 2 + c_val ** 2 - 1,
+                                  sp.Symbol("_u", real=True), domain=sp.Interval(-1, 1))
+            if implied.symmetric_difference(c_vals).is_empty is True:
+                return True, p_vals, c_vals
     before = step_values(previous, pi_approx)
     after = step_values(current, pi_approx)
     same = before.symmetric_difference(after).is_empty

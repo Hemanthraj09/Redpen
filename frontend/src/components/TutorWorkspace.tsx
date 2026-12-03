@@ -9,6 +9,7 @@ import {
   Send,
 } from "lucide-react";
 import type { ExchangeItem, ReplyKind, TutorTurn, WorkspaceStep } from "../types";
+import { hasProseWords } from "../lib/math";
 import { MathText } from "./MathText";
 import { RedPenCircle } from "./RedPenCircle";
 
@@ -118,7 +119,7 @@ export function TutorWorkspace({
               )}
             </div>
             <div className="mt-1 text-lg font-medium text-ink">
-              {problem.includes("=") ? (
+              {!hasProseWords(problem) ? (
                 <MathText value={problem} />
               ) : (
                 <p className="font-serif text-base font-normal text-ink">{problem}</p>

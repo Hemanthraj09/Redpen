@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { Camera, FileWarning, Loader2, PenLine, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Camera, FileWarning, Loader2, PenLine, RotateCcw, RotateCw, Upload } from "lucide-react";
 
 interface UploadScreenProps {
   loading: boolean;
@@ -8,15 +8,102 @@ interface UploadScreenProps {
   onSelectFile: (file: File) => void;
 }
 
+const MAX_ROTATED_DIM = 1600;
+
+/** Rotate an image file clockwise by 90/180/270 degrees using an offscreen canvas. */
+async function rotateImageFile(file: File, degrees: number): Promise<File> {
+  const deg = ((degrees % 360) + 360) % 360;
+  if (deg === 0) return file;
+
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not decode image for rotation."));
+      el.src = srcUrl;
+    });
+
+    // Cap dimensions to match backend transcription limit so mobile photos rotate quickly.
+    const scale = Math.min(1, MAX_ROTATED_DIM / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const swap = deg === 90 || deg === 270;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = swap ? h : w;
+    canvas.height = swap ? w : h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas context unavailable.");
+
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((deg * Math.PI) / 180);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("Could not export rotated photo."))),
+        "image/jpeg",
+        0.92
+      );
+    });
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "notebook";
+    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
 export function UploadScreen({ loading, error, serverReady, onSelectFile }: UploadScreenProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [readyFile, setReadyFile] = useState<File | null>(null);
+  const [rotation, setRotation] = useState(0);
+  const [rotating, setRotating] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!readyFile) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(readyFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [readyFile]);
 
   function handleFiles(files: FileList | null) {
     const file = files?.[0];
     if (file && !loading) {
-      onSelectFile(file);
+      setSourceFile(file);
+      setReadyFile(file);
+      setRotation(0);
+      setRotateError(null);
+    }
+  }
+
+  async function handleRotate(delta: number) {
+    if (!sourceFile || loading || rotating) return;
+    const nextDeg = (((rotation + delta) % 360) + 360) % 360;
+    setRotating(true);
+    setRotateError(null);
+    try {
+      const rotated = await rotateImageFile(sourceFile, nextDeg);
+      setRotation(nextDeg);
+      setReadyFile(rotated);
+    } catch {
+      setRotateError("Could not rotate that image. Try uploading it upright directly.");
+    } finally {
+      setRotating(false);
+    }
+  }
+
+  function handleRead() {
+    if (readyFile && !loading && !rotating) {
+      onSelectFile(readyFile);
     }
   }
 
@@ -28,7 +115,7 @@ export function UploadScreen({ loading, error, serverReady, onSelectFile }: Uplo
           Find the exact line where your working slipped.
         </h2>
         <p className="mt-3 text-base text-graphite">
-          Upload one photo of a single-variable equation and your handwritten attempt. Redpen reads it line by line and guides you to fix it yourself.
+          Upload one photo of a single-variable equation or expression and your handwritten attempt. Redpen reads it line by line and guides you to fix it yourself.
         </p>
       </div>
 
@@ -45,7 +132,7 @@ export function UploadScreen({ loading, error, serverReady, onSelectFile }: Uplo
           setDragging(false);
           handleFiles(e.dataTransfer.files);
         }}
-        className={`notebook-sheet relative rounded-xl border-2 border-dashed p-8 text-center transition-colors sm:p-10 ${
+        className={`notebook-sheet relative rounded-xl border-2 border-dashed p-6 text-center transition-colors sm:p-8 ${
           dragging ? "border-redpen bg-[#FFF7F5]" : "border-rule"
         }`}
       >
@@ -83,6 +170,65 @@ export function UploadScreen({ loading, error, serverReady, onSelectFile }: Uplo
               Transcribing every line verbatim so you can check it before we verify.
             </p>
           </div>
+        ) : previewUrl ? (
+          <div className="py-1">
+            <p className="text-xs font-medium uppercase tracking-wider text-graphite">
+              Make sure your writing is upright before reading
+            </p>
+            <img
+              src={previewUrl}
+              alt="Selected notebook photo preview"
+              className="mx-auto mt-3 max-h-[420px] w-full rounded-lg border border-rule bg-paper object-contain"
+            />
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleRotate(-90)}
+                disabled={rotating}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-rule/40 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-ink"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Rotate left
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRotate(90)}
+                disabled={rotating}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-rule/40 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-ink"
+              >
+                <RotateCw className="h-4 w-4" aria-hidden="true" />
+                Rotate right
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={rotating}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-3.5 py-2 text-sm text-graphite transition-colors hover:bg-rule/40 hover:text-ink disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-ink"
+              >
+                Change photo
+              </button>
+            </div>
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={handleRead}
+                disabled={rotating}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-ink px-6 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-ink focus:ring-offset-2 focus:ring-offset-paper"
+              >
+                {rotating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Rotating…
+                  </>
+                ) : (
+                  <>
+                    Read my working
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="py-2">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-rule bg-paper text-ink">
@@ -115,7 +261,7 @@ export function UploadScreen({ loading, error, serverReady, onSelectFile }: Uplo
         )}
       </div>
 
-      {error && (
+      {(error || rotateError) && (
         <div
           role="alert"
           className="mt-4 flex items-start gap-3 rounded-lg border border-redpen/35 bg-[#FDF2F3] px-4 py-3 text-sm text-ink"
@@ -123,7 +269,7 @@ export function UploadScreen({ loading, error, serverReady, onSelectFile }: Uplo
           <FileWarning className="mt-0.5 h-4 w-4 shrink-0 text-redpen" aria-hidden="true" />
           <div>
             <p className="font-medium text-redpen">Could not read photo</p>
-            <p className="mt-0.5 text-ink/90">{error}</p>
+            <p className="mt-0.5 text-ink/90">{error ?? rotateError}</p>
           </div>
         </div>
       )}

@@ -16,6 +16,7 @@ CONCEPTS = {
     "lost_root": "dividing both sides, or dropping a possible answer",
     "bad_factorisation": "checking factors by multiplying them back out",
     "arithmetic_slip": "the arithmetic in this line",
+    "trig_ratio": "the right-triangle ratio definitions (sin, cos, tan) and Pythagoras' theorem",
     "extra_root": "multiplying both sides by something that can be zero",
     "unclassified_break": "how this line follows from the one before",
 }
@@ -26,6 +27,7 @@ REASONS = {
     "extra_root": "This step introduced a value that did not satisfy the earlier equation.",
     "bad_factorisation": "Multiplying the factors must reproduce the previous expression.",
     "arithmetic_slip": "The two sides of this arithmetic step must give the same value.",
+    "trig_ratio": "Each ratio must match opposite, adjacent, and hypotenuse from Pythagoras' theorem.",
     "unclassified_break": "This version preserves the solutions of the earlier line.",
 }
 SYSTEM = """Language: en. You are Redpen, a warm, patient Class 10 maths tutor speaking directly to the student.
@@ -61,6 +63,7 @@ def reframe(g: Guidance, micro: int) -> str:
         "lost_root": "Can you take out a common factor before dividing?",
         "bad_factorisation": "What do you get when you multiply your brackets back out?",
         "arithmetic_slip": "Can you redo that sum one operation at a time?",
+        "trig_ratio": "Which sides of the right triangle correspond to opposite, adjacent, and hypotenuse here?",
     }.get(g.reason, fallback)
 
 
@@ -79,11 +82,12 @@ def hint_prompt(g: Guidance, rung: int, micro: int = 0) -> tuple[str, str]:
             template = f"Line {g.index} involves {facts['concept']}. What would you change?"
     elif rung == 3 and g.probe:
         value = g.probe["value"]
+        probe_var = g.probe.get("variable", g.variable)
         if g.pair and "prev_expr_value" in g.probe:
             a, b = g.pair["prev_expr"], g.pair["next_expr"]
-            template = f"Try {g.variable} = {value} in {a} and {b}. What do you get for each?"
+            template = f"Try {probe_var} = {value} in {a} and {b}. What do you get for each?"
         else:
-            template = f"At {g.variable} = {value}, which of {prev} and line {g.index} hold?"
+            template = f"At {probe_var} = {value}, which of {prev} and line {g.index} hold?"
     elif rung == 3:
         template = "Can you check the two sides of this step one operation at a time?"
     elif rung == 4:

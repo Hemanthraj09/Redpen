@@ -20,10 +20,13 @@ export function MathText({ value, className = "", displayMode = false }: MathTex
   }
 
   return (
-    <span
-      className={`inline-block max-w-full overflow-x-auto align-middle ${className}`}
-      aria-label={value}
-      dangerouslySetInnerHTML={{ __html: rendered.html }}
-    />
+    <span className={`inline-block max-w-full overflow-x-auto overflow-y-hidden align-middle ${className}`}>
+      {/* Horizontal padding keeps italic overhang and radical bars from triggering phantom scrollbars. */}
+      <span
+        className="inline-block px-1.5 py-1.5 leading-normal whitespace-nowrap"
+        aria-label={value}
+        dangerouslySetInnerHTML={{ __html: rendered.html }}
+      />
+    </span>
   );
 }

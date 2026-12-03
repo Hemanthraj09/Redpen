@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 
 import sympy as sp
 
-from app.verifier.algebra import equal_expr, json_number, math_text, real_solutions
-from app.verifier.parse import parse_expression, parse_line, variable_for
+from app.verifier.algebra import TRIG_FUNCS, compare_solutions, equal_expr, json_number, math_text, real_solutions
+from app.verifier.parse import Line, parse_expression, parse_line, variable_for
 
 
 @dataclass
@@ -26,37 +26,83 @@ class Guidance:
     is_equation: bool = True
 
 
-def _verify_equation_repair(prior_solutions: sp.Set, candidate: str, variable: sp.Symbol,
+def _verify_equation_repair(prior: Line, candidate: str, variable: sp.Symbol,
                             pi_approx: str | None = None) -> bool:
     try:
         repaired = parse_line(candidate, variable)
-        return prior_solutions.symmetric_difference(real_solutions(repaired, pi_approx)).is_empty is True
+        same, _, _ = compare_solutions(prior, repaired, pi_approx)
+        return same is True
+    except Exception:
+        return False
+
+
+def _verify_expression_repair(prev_expr: sp.Expr, candidate: str, variable: sp.Symbol,
+                              pi_approx: str | None = None) -> bool:
+    try:
+        repaired = parse_expression(candidate, variable)
+        return equal_expr(prev_expr, repaired, pi_approx)
     except Exception:
         return False
 
 
 def prepare(previous: str, current: str, original: str, previous_index: int, index: int,
             reason: str, facts: dict, pi_approx: str | None = None) -> Guidance:
+    if facts.get("triangle"):
+        return Guidance(
+            previous=str(facts.get("prev", previous)),
+            current=current,
+            previous_index=previous_index,
+            index=index,
+            reason=reason,
+            corrected=str(facts.get("expected_repair", "")),
+            corrected_side=str(facts.get("expected_side", "")),
+            difference="",
+            roots=[],
+            variable=str(facts.get("angle", "theta")),
+            is_equation=True,
+        )
     variable = variable_for(original)
     problem = parse_line(original, variable)
-    original_roots = real_solutions(problem, pi_approx)
-    roots = [math_text(v) for v in original_roots] if isinstance(original_roots, sp.FiniteSet) else []
+    if problem.kind in {"equation", "roots"}:
+        original_roots = real_solutions(problem, pi_approx)
+        roots = [math_text(v) for v in original_roots] if isinstance(original_roots, sp.FiniteSet) else []
+    else:
+        roots = []
     line = parse_line(current, variable)
+    prior = parse_line(previous, variable) if line.kind != "chain" else None
     pair = facts.get("rewrite_pair", {})
     difference = facts.get("difference", "")
     product = ""
-    is_equation = line.kind in {"equation", "roots"}
+    expr_repair = line.kind == "expression" or (prior is not None and prior.kind == "expression")
+    is_equation = line.kind in {"equation", "roots"} and not expr_repair
     corrected = ""
     side = ""
 
-    if line.kind == "chain":
+    if line.kind == "chain" and not expr_repair:
         # Repair the first false link. A previous equation has no bearing on this sum.
         parts = line.branches[0]
         left, _right = next((a, b) for a, b in zip(parts, parts[1:]) if not equal_expr(a, b, pi_approx))
         side = math_text(sp.simplify(left))
         corrected = f"{math_text(left)} = {side}"
+    elif expr_repair and prior is not None:
+        prev_expr = prior.branches[0][0]
+        expr_candidates: list[sp.Expr] = []
+        if reason == "square_expansion" and prev_expr.is_Pow and prev_expr.base.is_Add:
+            product = f"({math_text(prev_expr.base)})({math_text(prev_expr.base)})"
+            expr_candidates.append(sp.expand(prev_expr))
+        elif reason == "bad_factorisation":
+            expr_candidates.append(sp.factor(prev_expr))
+        if prev_expr.has(*TRIG_FUNCS):
+            expr_candidates.append(sp.trigsimp(prev_expr))
+        expr_candidates.extend([sp.simplify(prev_expr), sp.expand(prev_expr), sp.factor(prev_expr)])
+        prev_norm = math_text(prev_expr)
+        for cand_expr in expr_candidates:
+            cand_text = math_text(cand_expr)
+            if cand_text != prev_norm and _verify_expression_repair(prev_expr, cand_text, variable, pi_approx):
+                corrected = side = cand_text
+                break
     else:
-        prior = parse_line(previous, variable)
+        assert prior is not None
         prior_solutions = real_solutions(prior, pi_approx)
         old_left, old_right = prior.branches[0]
         candidates: list[tuple[str, str]] = []
@@ -79,8 +125,12 @@ def prepare(previous: str, current: str, original: str, previous_index: int, ind
             rhs = math_text(sp.simplify(sp.expand(new_left - (old_left - old_right))))
             candidates.append((f"{math_text(new_left)} = {rhs}", rhs))
         else:
-            # General single-variable equation: prefer keeping the student's isolated LHS when linear/constant.
+            # General single-variable equation: prefer simplifying the previous sides (e.g. (3/5)^2 -> 9/25),
+            # then keeping the student's isolated LHS when linear/constant.
             if reason != "bad_factorisation" and len(line.branches) == 1:
+                simp_l, simp_r = math_text(sp.simplify(old_left)), math_text(sp.simplify(old_right))
+                if f"{simp_l} = {simp_r}" != f"{math_text(old_left)} = {math_text(old_right)}":
+                    candidates.append((f"{simp_l} = {simp_r}", simp_l))
                 new_left = line.branches[0][0]
                 rhs_expr = sp.simplify(sp.expand(new_left - (old_left - old_right)))
                 if new_left.free_symbols and not rhs_expr.free_symbols:
@@ -96,7 +146,7 @@ def prepare(previous: str, current: str, original: str, previous_index: int, ind
 
         # Only accept a SymPy-verified repair; if none verifies, R5 will be refused as uncertain.
         for cand_eq, cand_side in candidates:
-            if _verify_equation_repair(prior_solutions, cand_eq, variable, pi_approx):
+            if _verify_equation_repair(prior, cand_eq, variable, pi_approx):
                 corrected, side = cand_eq, cand_side
                 break
 
@@ -111,7 +161,7 @@ def match_number(written: str, expected: str, variable: str) -> bool:
 
 
 def easier_probe(g: Guidance) -> dict | None:
-    if not g.pair:
+    if not g.pair or isinstance(g.probe.get("value"), str) and str(g.probe["value"]).endswith("°"):
         return None
     var = sp.Symbol(g.variable, real=True)
     a = parse_expression(g.pair["prev_expr"], var)

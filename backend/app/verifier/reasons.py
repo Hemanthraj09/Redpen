@@ -25,6 +25,18 @@ def bad_square(old: sp.Expr, new: sp.Expr) -> bool:
     return any(equal_expr(new, candidate) for candidate in candidates)
 
 
+def reason_for_expression(old: sp.Expr, new: sp.Expr) -> str:
+    """Classify a broken bare-expression rewrite (never assigns equation-only root codes)."""
+    if bad_square(old, new):
+        return "square_expansion"
+    # Constant numeric expressions (e.g. stacked trig fractions) are arithmetic slips, not factorisations.
+    if not old.free_symbols and not new.free_symbols:
+        return "arithmetic_slip"
+    if new.is_Mul and any(term.is_Add for term in new.args):
+        return "bad_factorisation"
+    return "unclassified_break"
+
+
 def reason_for(previous: Line, current: Line, before: sp.Set, after: sp.Set,
                pair: tuple[sp.Expr, sp.Expr] | None) -> str:
     # Lost/extra root checks apply to equations and root statements only.

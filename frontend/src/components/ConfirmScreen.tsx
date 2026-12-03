@@ -82,6 +82,31 @@ export function ConfirmScreen({
     setConfirmedUnclear((prev) => prev.filter((i) => i !== index));
   }
 
+  function mergeAsFraction(index: number) {
+    setDraft((prev) => {
+      const pos = prev.steps.findIndex((step) => step.index === index);
+      if (pos < 0 || pos >= prev.steps.length - 1) return prev;
+      const top = prev.steps[pos].normalized.trim().replace(/^=\s*/, "");
+      const bottom = prev.steps[pos + 1].normalized.trim().replace(/^=\s*/, "");
+      if (!top || !bottom) return prev;
+      const combined = `(${top}) / (${bottom})`;
+      const merged = prev.steps
+        .filter((_, i) => i !== pos + 1)
+        .map((step, i) =>
+          i === pos
+            ? { ...step, index: i + 1, raw: combined, normalized: combined, legibility: "clear" as const, alt_readings: [] }
+            : { ...step, index: i + 1 }
+        );
+      return { ...prev, final_answer: null, steps: merged };
+    });
+    setConfirmedUnclear((prev) => {
+      const shifted = prev
+        .filter((i) => i !== index + 1)
+        .map((i) => (i > index + 1 ? i - 1 : i));
+      return shifted.includes(index) ? shifted : [...shifted, index];
+    });
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const cleanedSteps = draft.steps
@@ -138,11 +163,6 @@ export function ConfirmScreen({
               alt="Uploaded handwritten notebook page"
               className="max-h-[540px] w-full rounded-lg border border-rule/70 object-contain bg-paper"
             />
-            {draft.notes.trim() && (
-              <p className="mt-3 rounded-lg bg-paper px-3 py-2 text-xs text-graphite">
-                <span className="font-medium text-ink">Note:</span> {draft.notes}
-              </p>
-            )}
           </div>
         </div>
 
@@ -228,6 +248,19 @@ export function ConfirmScreen({
                               Unclear sign
                             </span>
                           )}
+                          {step.index < draft.steps.length &&
+                            step.normalized.trim() &&
+                            draft.steps[step.index]?.normalized.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => mergeAsFraction(step.index)}
+                                disabled={submitting}
+                                title={`Combine line ${step.index} over line ${step.index + 1} as a fraction`}
+                                className="rounded border border-rule bg-paper px-2 py-0.5 text-xs text-graphite hover:bg-rule/40 hover:text-ink disabled:opacity-50"
+                              >
+                                ÷ Merge below
+                              </button>
+                            )}
                           {draft.steps.length > 1 && (
                             <button
                               type="button"
