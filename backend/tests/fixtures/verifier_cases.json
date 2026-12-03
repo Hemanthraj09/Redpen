@@ -1,0 +1,313 @@
+{
+  "transitions": [
+    {
+      "id": "V01",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "(x - 2)(x - 3) = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V02",
+      "previous": "(x - 2)(x - 3) = 0",
+      "current": "x - 2 = 0 or x - 3 = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V03",
+      "previous": "x - 2 = 0 or x - 3 = 0",
+      "current": "x = 2 or x = 3",
+      "status": "ok"
+    },
+    {
+      "id": "V04",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "x^2 = 5x - 6",
+      "status": "ok"
+    },
+    {
+      "id": "V05",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "2x^2 - 10x + 12 = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V06",
+      "previous": "x^2 + 5x = 6",
+      "current": "x^2 + 5x - 6 = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V07",
+      "previous": "(x + 3)^2 = 25",
+      "current": "x^2 + 6x + 9 = 25",
+      "status": "ok"
+    },
+    {
+      "id": "V08",
+      "previous": "x^2 + 6x + 9 = 25",
+      "current": "x^2 + 6x - 16 = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V09",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "x^2 - 3x - 2x + 6 = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V10",
+      "previous": "x^2 - 9 = 0",
+      "current": "x = 3 or x = -3",
+      "status": "ok"
+    },
+    {
+      "id": "V11",
+      "previous": "(x + 3)^2 = 25",
+      "current": "x^2 + 9 = 25",
+      "status": "broken",
+      "reason": "square_expansion"
+    },
+    {
+      "id": "V12",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "x^2 = 5x + 6",
+      "status": "broken",
+      "reason": "sign_error"
+    },
+    {
+      "id": "V13",
+      "previous": "x^2 - 5x = 0",
+      "current": "x - 5 = 0",
+      "status": "broken",
+      "reason": "lost_root"
+    },
+    {
+      "id": "V14",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "(x + 2)(x + 3) = 0",
+      "status": "broken",
+      "reason": "bad_factorisation"
+    },
+    {
+      "id": "V15",
+      "previous": "x^2 + 7x + 12 = 0",
+      "current": "(x + 3)(x + 5) = 0",
+      "status": "broken",
+      "reason": "bad_factorisation"
+    },
+    {
+      "id": "V16",
+      "previous": "(x - 2)(x - 3) = 0",
+      "current": "x = 2 or x = -3",
+      "status": "broken"
+    },
+    {
+      "id": "V17",
+      "previous": "x^2 - 9 = 0",
+      "current": "x = 3",
+      "status": "broken",
+      "reason": "lost_root"
+    },
+    {
+      "id": "V18",
+      "previous": "x^2 = 16",
+      "current": "x = 8",
+      "status": "broken"
+    },
+    {
+      "id": "V19",
+      "previous": "",
+      "current": "25 - 24 = 2",
+      "status": "broken",
+      "reason": "arithmetic_slip"
+    },
+    {
+      "id": "V20",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "x^2 -- 5x +* 6 = 0",
+      "status": "uncertain"
+    },
+    {
+      "id": "V24",
+      "previous": "x^2 - 5x + 6 = 0",
+      "current": "x(x^2 - 5x + 6) = 0",
+      "status": "broken",
+      "reason": "extra_root"
+    },
+    {
+      "id": "V27",
+      "previous": "x(x + 1) = 0",
+      "current": "x^2 + x = 0",
+      "status": "ok"
+    },
+    {
+      "id": "V28",
+      "previous": "(x + 3)^2 = 25",
+      "current": "x + 3 = 5 or x + 3 = -5",
+      "status": "ok"
+    },
+    {
+      "id": "V29",
+      "previous": "(x - 1)^2 = 4",
+      "current": "x^2 - 1 = 4",
+      "status": "broken",
+      "reason": "square_expansion"
+    }
+  ],
+  "reports": [
+    {
+      "id": "V21",
+      "problem": "x^2 - 5x + 6 = 0",
+      "steps": [
+        "(x - 2)(x - 3) = 0"
+      ],
+      "unclear": [
+        1
+      ],
+      "statuses": [
+        "uncertain"
+      ]
+    },
+    {
+      "id": "V22",
+      "problem": "x^2 - 5x + 6 = 0",
+      "steps": [
+        "x^2 - 5x + 6 = 0",
+        "x^2 -- 5x +* 6 = 0",
+        "(x - 2)(x - 3) = 0"
+      ],
+      "unclear": [],
+      "statuses": [
+        "ok",
+        "uncertain",
+        "ok"
+      ]
+    },
+    {
+      "id": "V26",
+      "problem": "x^2 - 5x + 6 = 0",
+      "steps": [
+        "x^2 - 5x = -6"
+      ],
+      "unclear": [],
+      "statuses": [
+        "ok"
+      ]
+    }
+  ],
+  "undecided": {
+    "id": "V23",
+    "modes": [
+      "none",
+      "exception",
+      "timeout"
+    ],
+    "previous": "x(x+1) = 0",
+    "current": "x^2 + x = 0"
+  },
+  "roots": {
+    "id": "V25",
+    "forms": [
+      "x = 2, 3",
+      "x = 2 or x = 3",
+      "x = 2 and x = 3",
+      "x = (5 ± 1)/2"
+    ],
+    "values": [
+      2,
+      3
+    ]
+  },
+  "probes": [
+    {
+      "id": "PR1",
+      "transition": "V11",
+      "expected": {
+        "variable": "x",
+        "value": 1,
+        "prev_expr_value": 16,
+        "next_expr_value": 10
+      }
+    },
+    {
+      "id": "PR2",
+      "transition": "V29",
+      "expected": {
+        "variable": "x",
+        "value": 2,
+        "prev_expr_value": 1,
+        "next_expr_value": 3
+      }
+    },
+    {
+      "id": "PR3",
+      "transition": "V13",
+      "expected": {
+        "variable": "x",
+        "value": 0,
+        "prev_holds": true,
+        "next_holds": false
+      }
+    },
+    {
+      "id": "PR4",
+      "transition": "V12",
+      "expected": {
+        "variable": "x",
+        "value": 2,
+        "prev_holds": true,
+        "next_holds": false
+      }
+    }
+  ],
+  "finals": [
+    {
+      "id": "F1",
+      "original": "x^2 - 5x + 6 = 0",
+      "claimed": "x = 2, 3",
+      "status": "ok"
+    },
+    {
+      "id": "F2",
+      "original": "x^2 - 5x + 6 = 0",
+      "claimed": "x = 2, -3",
+      "status": "broken"
+    },
+    {
+      "id": "F3",
+      "original": "x^2 - 5x + 6 = 0",
+      "claimed": "x = 2",
+      "status": "broken"
+    }
+  ],
+  "parser": [
+    [
+      "2x+1",
+      "2*x+1"
+    ],
+    [
+      "x(x+3)",
+      "x*(x+3)"
+    ],
+    [
+      "x^2",
+      "x**2"
+    ],
+    [
+      "x²",
+      "x**2"
+    ],
+    [
+      "3×2",
+      "6"
+    ],
+    [
+      "√16",
+      "4"
+    ],
+    [
+      "x−2",
+      "x-2"
+    ]
+  ]
+}
