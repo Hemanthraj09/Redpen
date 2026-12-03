@@ -1,0 +1,3 @@
+# https://pyrefly.org/en/docs/configuration/
+project-excludes = ["**/.venv", "**/node_modules", "**/__pycache__"]
+search-path = ["backend"]

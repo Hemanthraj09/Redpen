@@ -32,7 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.models import Transcription  # noqa: E402
+from app.models import SUPPORTED_TOPICS, Transcription  # noqa: E402
 from app.transcribe import Reading, transcribe  # noqa: E402
 from app.verifier.steps import verify_steps  # noqa: E402
 
@@ -68,7 +68,7 @@ class CaseOutcome:
 
 def actual_outcome_for(transcription: Transcription, first_broken: int | None,
                        uncertain_steps: list[int], final_status: str) -> str:
-    if transcription.problem.topic != "quadratic_equation":
+    if transcription.problem.topic not in SUPPORTED_TOPICS:
         return "out_of_scope"
     if first_broken is not None:
         return "broken"
@@ -92,12 +92,12 @@ def evaluate_case(
     transcription = reading.transcription
 
     expected_steps = [canonical_ws(s) for s in case.get("expected_steps", [])]
-    actual_steps = [canonical_ws(s.normalized) for s in transcription.steps]
+    actual_steps = [canonical_ws(s.normalized.strip() or s.raw.strip()) for s in transcription.steps]
     matched_steps = sum(
         1 for exp, act in zip(expected_steps, actual_steps) if exp == act
     )
 
-    if transcription.problem.topic == "quadratic_equation":
+    if transcription.problem.topic in SUPPORTED_TOPICS:
         report = verify_steps(transcription, confirmed=False)
         actual_first_broken = report.first_broken
         # Per PLAYBOOK A2 / HANDOFF 5.3 step 5, ignore uncertain steps after a proven break.
