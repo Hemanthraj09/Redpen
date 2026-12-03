@@ -20,7 +20,15 @@ export function ConfirmScreen({
   onBack,
   onConfirm,
 }: ConfirmScreenProps) {
-  const [draft, setDraft] = useState<Transcription>(() => structuredClone(initial));
+  const [draft, setDraft] = useState<Transcription>(() => {
+    const copy = structuredClone(initial);
+    // If OCR left normalized blank on a step but filled raw, show the raw reading so it isn't lost.
+    copy.steps = copy.steps.map((s) => ({
+      ...s,
+      normalized: s.normalized.trim() ? s.normalized : s.raw,
+    }));
+    return copy;
+  });
   const [confirmedUnclear, setConfirmedUnclear] = useState<number[]>([]);
 
   function markConfirmed(index: number) {
@@ -30,7 +38,8 @@ export function ConfirmScreen({
   function updateProblem(value: string) {
     setDraft((prev) => ({
       ...prev,
-      problem: { ...prev.problem, normalized: value, raw: value, legibility: "clear" },
+      // Keep word-problem / givens text in problem.raw (e.g. "pi = 22/7") when editing the equation.
+      problem: { ...prev.problem, normalized: value, raw: prev.problem.raw || value, legibility: "clear" },
     }));
     markConfirmed(0);
   }
@@ -160,7 +169,11 @@ export function ConfirmScreen({
                 )}
               </div>
               <div className="mt-2 min-h-[2rem] text-lg text-ink">
-                <MathText value={draft.problem.normalized} />
+                {draft.problem.normalized.trim() ? (
+                  <MathText value={draft.problem.normalized} />
+                ) : (
+                  <p className="font-serif text-base text-ink">{draft.problem.raw || "Word problem (anchored on step 1)"}</p>
+                )}
               </div>
               <input
                 id="problem-input"
@@ -169,7 +182,7 @@ export function ConfirmScreen({
                 onChange={(e) => updateProblem(e.target.value)}
                 disabled={submitting}
                 className="mt-2 w-full rounded-md border border-rule bg-white px-3 py-2 font-mono text-sm text-ink focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
-                placeholder="e.g. x^2 - 4x + 3 = 0"
+                placeholder="Equation from question (leave blank for word problems)"
               />
             </div>
 
@@ -301,7 +314,10 @@ export function ConfirmScreen({
               </p>
               <button
                 type="submit"
-                disabled={submitting || !draft.problem.normalized.trim()}
+                disabled={
+                  submitting ||
+                  (!draft.problem.normalized.trim() && !draft.steps.some((s) => s.normalized.trim()))
+                }
                 className="inline-flex items-center gap-2 rounded-lg bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-ink focus:ring-offset-2 focus:ring-offset-paper"
               >
                 {submitting ? (

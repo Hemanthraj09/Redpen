@@ -16,7 +16,7 @@ export function OutOfScopeScreen({ message, problemText, onReset }: OutOfScopeSc
         </div>
 
         <h2 id="oos-heading" className="mt-4 font-serif text-2xl font-medium text-ink sm:text-3xl">
-          I can check quadratic equations right now.
+          I can check single-variable equations right now.
         </h2>
         <p className="mt-2.5 text-base text-graphite">{message}</p>
 
@@ -28,7 +28,7 @@ export function OutOfScopeScreen({ message, problemText, onReset }: OutOfScopeSc
         )}
 
         <p className="mt-4 text-sm text-graphite">
-          Redpen verifies one-variable quadratic equations symbolically rather than guessing on other topics.
+          Redpen verifies single-variable equations symbolically rather than guessing on other topics.
         </p>
 
         <div className="mt-6 border-t border-rule pt-5">

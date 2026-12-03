@@ -6,7 +6,7 @@ export interface WrittenLine {
 }
 
 export interface Problem extends WrittenLine {
-  topic: "quadratic_equation" | "other";
+  topic: "quadratic_equation" | "single_variable_equation" | "other";
   legibility: Legibility;
 }
 

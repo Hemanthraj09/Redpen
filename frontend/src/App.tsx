@@ -128,7 +128,7 @@ export function App() {
       const started = await startSession(edited, confirmedUnclear);
       setTranscription(edited);
       setSessionId(started.id);
-      setProblem(edited.problem.normalized);
+      setProblem(edited.problem.normalized || edited.problem.raw);
       setTurn(started.turn);
       setHistory([{ role: "tutor", text: started.turn.message, rung: started.turn.rung }]);
       setRepairs([]);
@@ -268,7 +268,7 @@ export function App() {
               Red<span className="text-redpen">pen</span>
             </h1>
             <span className="hidden text-xs text-graphite sm:inline">
-              Class 10 quadratic tutor
+              Class 10 equation tutor
             </span>
           </div>
 

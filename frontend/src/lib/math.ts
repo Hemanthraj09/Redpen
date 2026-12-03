@@ -16,6 +16,8 @@ export function plainToLatex(input: string): string {
     .replace(/×/g, " \\cdot ")
     .replace(/÷/g, " \\div ")
     .replace(/±/g, " \\pm ")
+    .replace(/π/g, "\\pi ")
+    .replace(/\bpi\b/gi, "\\pi ")
     .replace(/\*\*/g, "^");
 
   // Convert sqrt(...) and √x into \sqrt{...}.

@@ -28,7 +28,7 @@ export function UploadScreen({ loading, error, serverReady, onSelectFile }: Uplo
           Find the exact line where your working slipped.
         </h2>
         <p className="mt-3 text-base text-graphite">
-          Upload one photo of a quadratic equation and your handwritten attempt. Redpen reads it line by line and guides you to fix it yourself.
+          Upload one photo of a single-variable equation and your handwritten attempt. Redpen reads it line by line and guides you to fix it yourself.
         </p>
       </div>
 

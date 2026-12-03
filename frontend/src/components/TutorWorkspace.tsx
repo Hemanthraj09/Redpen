@@ -118,7 +118,11 @@ export function TutorWorkspace({
               )}
             </div>
             <div className="mt-1 text-lg font-medium text-ink">
-              <MathText value={problem} />
+              {problem.includes("=") ? (
+                <MathText value={problem} />
+              ) : (
+                <p className="font-serif text-base font-normal text-ink">{problem}</p>
+              )}
             </div>
           </div>
 
