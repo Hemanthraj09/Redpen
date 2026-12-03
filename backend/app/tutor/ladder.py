@@ -1,0 +1,260 @@
+"""Manage one student's repair, hint transitions and continuation."""
+
+from dataclasses import dataclass, field
+from threading import Lock
+from uuid import uuid4
+
+from pydantic import BaseModel
+
+from app.llm import LocalModel
+from app.models import Transcription, VerificationReport
+from app.verifier.bounded import bounded
+from app.verifier.steps import check_final, check_transition, verify_steps
+
+from .maths import Guidance, easier_probe, line_kind, prepare
+from .messages import hint
+from .replies import classify, expected_cause, probe_match
+
+
+class TutorTurn(BaseModel):
+    message: str
+    rung: str
+    highlight_index: int | None
+    expects: str
+    probe: dict | None
+    status: str
+    # SymPy's verdict on the line the student just typed, so the UI can tick or circle it.
+    line_status: str | None = None
+
+
+@dataclass
+class Session:
+    notebook: Transcription
+    report: VerificationReport
+    id: str = field(default_factory=lambda: uuid4().hex)
+    status: str = "continuing"
+    rung: int = 1
+    stalls: int = 0
+    micro: int = 0
+    arithmetic_errors: int = 0
+    index: int | None = None
+    anchor: str = ""
+    anchor_index: int = 0
+    guide: Guidance | None = None
+    last: TutorTurn | None = None
+    history: list[dict] = field(default_factory=list)
+    lock: Lock = field(default_factory=Lock)
+    verdict: str | None = None
+
+    def turn(self, message: str, expects: str, probe: dict | None = None) -> TutorTurn:
+        self.last = TutorTurn(message=message, rung=f"R{self.rung}", highlight_index=self.index,
+                              expects=expects, probe=probe, status=self.status, line_status=self.verdict)
+        self.verdict = None  # A verdict belongs to exactly one reply.
+        self.history.append({"role": "tutor", "text": message, "meta": {"rung": self.rung}})
+        return self.last
+
+
+def show_hint(s: Session, model: LocalModel) -> TutorTurn:
+    g = s.guide
+    if g is None:
+        return ask_uncertain(s)
+    message = hint(model, g, s.rung, s.micro)
+    public_probe = None
+    expects = {1: "corrected_line", 2: "text", 3: "text", 4: "text", 5: "corrected_line"}[s.rung]
+    if s.rung == 3 and g.probe:
+        pair = "prev_expr_value" in g.probe
+        prompts = [g.pair["prev_expr"], g.pair["next_expr"]] if pair else [g.previous, g.current]
+        public_probe = {"value": g.probe["value"], "variable": g.variable, "prompts": prompts}
+        expects = "probe_values" if pair else "probe_yesno"
+    return s.turn(message, expects, public_probe)
+
+
+def ask_uncertain(s: Session) -> TutorTurn:
+    s.status = "blocked_uncertain"
+    if s.index == 0:
+        return s.turn("I couldn't read the question clearly. Could you type the equation?", "corrected_line")
+    prev = f"line {s.anchor_index}" if s.anchor_index else "the question"
+    return s.turn(f"I can't tell how you got from {prev} to line {s.index}. What did you do there?", "text")
+
+
+def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTurn]:
+    # Confirmation is explicit in the route; all subsequent work uses the student's edited text.
+    report = verify_steps(notebook, confirmed=False) if notebook.problem.topic == "quadratic_equation" else VerificationReport(
+        steps=[], first_broken=None, uncertain_steps=[], final_check={"status": "uncertain"})
+    s = Session(notebook, report, anchor=notebook.problem.normalized)
+    if notebook.problem.topic != "quadratic_equation":
+        s.status = "out_of_scope"
+        return s, s.turn("I can check quadratic equations. Could you upload a photo of one?", "none")
+    if notebook.problem.legibility == "unclear":
+        s.index = 0
+        return s, ask_uncertain(s)
+    target = report.first_broken or next(iter(report.uncertain_steps), None)
+    for step in notebook.steps:
+        if step.index == target:
+            s.index = target
+            if target == report.first_broken:
+                result = next(item for item in report.steps if item.index == target)
+                s.guide = bounded(prepare, s.anchor, step.normalized, notebook.problem.normalized,
+                                  s.anchor_index, target, result.reason_code, result.facts)
+                if s.guide:
+                    s.status = "tutoring"
+                    return s, show_hint(s, model)
+            return s, ask_uncertain(s)
+        if step.legibility == "clear" and bounded(line_kind, step.normalized, notebook.problem.normalized):
+            s.anchor, s.anchor_index = step.normalized, step.index
+    if report.final_check.status == "ok":
+        s.status = "solved"
+        return s, s.turn("Your roots check out in the original equation.", "none")
+    if report.final_check.status == "broken":
+        return s, s.turn("Re-check your last line against the original equation.", "next_line")
+    return s, s.turn("What is your next line?", "next_line")
+
+
+def advance(s: Session, model: LocalModel) -> TutorTurn:
+    s.rung = min(5, s.rung + 1)
+    s.stalls = 0
+    return show_hint(s, model)
+
+
+def stall(s: Session, model: LocalModel) -> TutorTurn:
+    s.stalls += 1
+    if s.stalls >= 2:
+        return advance(s, model)
+    return s.turn("Take another look at that step. What would you try?", s.last.expects, s.last.probe)
+
+
+def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
+    if s.index == 0:
+        # An unclear question needs a corrected question before its working can be checked.
+        updated = s.notebook.model_copy(deep=True)
+        updated.problem.raw = updated.problem.normalized = text
+        updated.problem.legibility = "clear"
+        return recheck(s, updated, model)
+    if s.status == "blocked_uncertain":
+        updated = s.notebook.model_copy(deep=True)
+        step = next((line for line in updated.steps if line.index == s.index), None)
+        if step:
+            step.raw = step.normalized = text
+            step.legibility = "clear"
+            return recheck(s, updated, model)
+    result = check_transition(s.anchor, text)
+    s.verdict = result.status
+    if result.status == "uncertain":
+        return s.turn("I couldn't verify that reading. Could you retype your line?", "corrected_line")
+    if result.status == "broken":
+        return stall(s, model)
+    # An unrelated true arithmetic chain cannot repair an equation.
+    if s.guide and ((bounded(line_kind, text, s.notebook.problem.normalized) == "chain") !=
+                    (s.guide.reason == "arithmetic_slip")):
+        return stall(s, model)
+    if s.guide and s.guide.reason == "arithmetic_slip":
+        if not arithmetic_repair(s.guide, text):
+            return stall(s, model)
+    elif text.replace(" ", "") == s.anchor.replace(" ", ""):
+        return s.turn("That repeats the earlier line. Can you try the rewrite?", "corrected_line")
+    s.anchor, s.anchor_index = text, s.index
+    original = s.notebook.problem.normalized
+    if bounded(line_kind, text, original) == "roots" and check_final(original, text).status == "ok":
+        s.status = "solved"
+        return s.turn("That step checks out, and your roots verify in the original equation.", "none")
+    s.status = "repaired"
+    return s.turn("That step checks out. What is your next line?", "next_line")
+
+
+def arithmetic_repair(g: Guidance, text: str) -> bool:
+    from .maths import same_arithmetic
+    return bounded(same_arithmetic, g.current, text, g.variable) is True
+
+
+def recheck(s: Session, updated: Transcription, model: LocalModel) -> TutorTurn:
+    revised, turn = start(updated, model)
+    for key in ("notebook", "report", "status", "rung", "index", "guide", "anchor", "anchor_index", "last"):
+        setattr(s, key, getattr(revised, key))
+    s.history.extend(revised.history)
+    return turn
+
+
+def continue_line(s: Session, text: str, model: LocalModel) -> TutorTurn:
+    s.status = "continuing"
+    original = s.notebook.problem.normalized
+    kind = bounded(line_kind, text, original)
+    if kind == "roots":
+        final = check_final(original, text)
+        s.verdict = final.status if final.status != "uncertain" else None
+        if final.status == "ok":
+            s.status = "solved"
+            return s.turn("Your roots check out in the original equation.", "none")
+        if final.status == "broken":
+            return s.turn("Re-check your last line against the original equation.", "next_line")
+    result = check_transition(s.anchor, text)
+    s.verdict = result.status
+    if result.status == "ok":
+        s.anchor, s.anchor_index = text, s.anchor_index + 1
+        s.index = None
+        return s.turn("That follows. What is your next line?", "next_line")
+    if result.status == "broken":
+        s.index, s.rung = s.anchor_index + 1, 1
+        s.stalls = s.micro = s.arithmetic_errors = 0
+        s.guide = bounded(prepare, s.anchor, text, original, s.anchor_index, s.index, result.reason_code, result.facts)
+        if s.guide:
+            s.status = "tutoring"
+            return show_hint(s, model)
+    return s.turn("I can't verify that line yet. Could you retype it?", "next_line")
+
+
+def probe_reply(s: Session, values: list, yes_no: bool) -> TutorTurn:
+    g = s.guide
+    matches = probe_match(g, values, yes_no)
+    if matches is None:
+        return s.turn("Could you enter both probe answers again?", s.last.expects, s.last.probe)
+    if matches:
+        return s.turn("What explains the difference you found?", "text")
+    s.arithmetic_errors += 1
+    if s.arithmetic_errors < 2:
+        if simpler := bounded(easier_probe, g):
+            g.probe = simpler
+        probe = dict(s.last.probe, value=g.probe["value"])
+        return s.turn(f"Try {g.variable} = {probe['value']} and check each result again.", s.last.expects, probe)
+    if yes_no:
+        values_text = " and ".join("yes" if g.probe[k] else "no" for k in ("prev_holds", "next_holds"))
+    else:
+        values_text = f"{g.probe['prev_expr_value']} and {g.probe['next_expr_value']}"
+    return s.turn(f"The checks give {values_text}. Why do they differ?", "text")
+
+
+def reply(s: Session, kind: str, payload: str | list, model: LocalModel) -> TutorTurn:
+    if s.status in {"solved", "out_of_scope"}:
+        return s.last
+    s.history.append({"role": "student", "text": str(payload), "meta": {"type": kind}})
+    if s.status in {"repaired", "continuing"}:
+        if kind == "next_line":
+            return continue_line(s, payload, model)
+        return s.turn("Please type your next line.", "next_line")
+    if kind == "corrected_line":
+        return repair(s, payload, model)
+    if s.status == "blocked_uncertain":
+        return s.turn("Could you type the line as you intended it?", "corrected_line")
+    if kind == "give_up":
+        s.rung = 5
+        return show_hint(s, model)
+    if kind in {"probe_values", "probe_yesno"}:
+        if s.rung == 3 and s.last.expects == kind:
+            return probe_reply(s, payload, kind == "probe_yesno")
+        return s.last
+    if kind != "text":
+        return s.last
+    state = classify(model, s.last.message, payload, expected_cause(s.guide))
+    if state.state == "NO_IDEA" or (state.state == "ASKS_FOR_ANSWER" and s.rung < 4):
+        return advance(s, model)
+    if state.state == "ANSWERED":
+        if s.rung == 3 and s.last.expects == "probe_values" and len(state.numbers) == 2:
+            checked = probe_reply(s, [str(v) for v in state.numbers], False)
+            if checked.expects != "text" or state.explanation == "none":
+                return checked
+        if s.rung == 3 and state.explanation == "unexplained":
+            return advance(s, model)
+        if s.rung == 4 and s.micro == 0:
+            s.micro = 1
+            return show_hint(s, model)
+        return s.turn("Can you write the corrected line in your own working?", "corrected_line")
+    return stall(s, model)
