@@ -27,10 +27,12 @@ def bad_square(old: sp.Expr, new: sp.Expr) -> bool:
 
 def reason_for(previous: Line, current: Line, before: sp.Set, after: sp.Set,
                pair: tuple[sp.Expr, sp.Expr] | None) -> str:
-    if after.is_proper_subset(before):
-        return "lost_root"
-    if before.is_proper_subset(after):
-        return "extra_root"
+    # Lost/extra root checks apply to equations and root statements only.
+    if previous.kind in {"equation", "roots"} and current.kind in {"equation", "roots"}:
+        if after.is_proper_subset(before):
+            return "lost_root"
+        if before.is_proper_subset(after):
+            return "extra_root"
     if pair and bad_square(*pair):
         return "square_expansion"
     if len(previous.branches) == len(current.branches) == 1:
@@ -41,12 +43,10 @@ def reason_for(previous: Line, current: Line, before: sp.Set, after: sp.Set,
         old_left, old_right = previous.branches[0]
         old_residual = old_left - old_right
         new_residual = left - right
-        if not (old_residual.is_polynomial(previous.variable) and new_residual.is_polynomial(previous.variable)):
-            return "unclassified_break"
-        old = sp.Poly(old_residual, previous.variable)
-        new = sp.Poly(new_residual, previous.variable)
-        for term, coefficient in old.terms():
-            flipped = old.as_expr() - 2 * coefficient * previous.variable ** term[0]
-            if equal_expr(flipped, new.as_expr()):
-                return "sign_error"
+        # Check flipping any single term before or after combining sides (catches 3x - 7 = 11 -> 3x = 4 and surds/pi).
+        candidates = [old_residual - 2 * t for t in sp.Add.make_args(sp.expand(old_left))]
+        candidates += [old_residual + 2 * t for t in sp.Add.make_args(sp.expand(old_right))]
+        candidates += [old_residual - 2 * t for t in sp.Add.make_args(sp.expand(old_residual))]
+        if any(equal_expr(flipped, new_residual) for flipped in candidates):
+            return "sign_error"
     return "unclassified_break"

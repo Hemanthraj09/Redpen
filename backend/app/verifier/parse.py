@@ -12,8 +12,49 @@ from sympy.parsing.sympy_parser import (
 Kind = Literal["equation", "chain", "roots"]
 Branch = tuple[sp.Expr, ...]
 OPERATORS = str.maketrans({"×": "*", "÷": "/", "−": "-", "²": "^2", "³": "^3"})
-TOKEN = re.compile(r"\d+(?:\.\d+)?|sqrt|[a-zA-Z]|\*\*|[+*/^()-]")
+TOKEN = re.compile(r"\d+(?:\.\d+)?|sqrt|pi|[a-zA-Z]|\*\*|[+*/^()-]")
 TRANSFORMS = (auto_number, rationalize, convert_xor, implicit_multiplication)
+RESERVED_NAMES = {"sqrt", "pi", "or", "and"}
+
+
+def normalize_math_symbols(text: str) -> str:
+    """Translate unicode operators, pi, radicals and stray LaTeX syntax into ASCII grammar.
+
+    Purely syntactic notation conversion: never repairs or alters mathematical meaning.
+    """
+    text = text.translate(OPERATORS)
+    # Unwrap simple LaTeX wrappers that local vision models occasionally emit in normalized fields.
+    text = re.sub(r"\\left\s*([(\[{|])", r"\1", text)
+    text = re.sub(r"\\right\s*([)\]}|])", r"\1", text)
+    for _ in range(3):
+        updated = re.sub(r"\\boxed\{([^{}]+)\}", r"\1", text)
+        updated = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"((\1)/(\2))", updated)
+        updated = re.sub(r"\\sqrt\{([^{}]+)\}", r"sqrt(\1)", updated)
+        if updated == text:
+            break
+        text = updated
+    text = re.sub(r"\\(?:times|cdot)\b", "*", text)
+    text = re.sub(r"\\div\b", "/", text)
+    text = re.sub(r"\\pm\b", "±", text)
+    text = re.sub(r"\\pi\b", "(pi)", text)
+    # Parenthesise unicode pi so 2πx and π^2 keep unambiguous implicit-multiplication boundaries.
+    text = text.replace("π", "(pi)")
+    text = re.sub(r"√\s*(\d+(?:\.\d+)?|[A-Za-z])", r"sqrt(\1)", text)
+    text = re.sub(r"√\s*\(", "sqrt(", text)
+    # Split jammed root alternatives like "x=20orx=8" without touching ordinary identifiers.
+    text = re.sub(r"(?<=[\d)])or(?=[a-zA-Z]\s*=)", " or ", text)
+    return text
+
+
+def pi_override(text: str) -> str | None:
+    """Return an explicit textbook pi approximation stated in the problem (e.g. '22/7' or '3.14')."""
+    cleaned = normalize_math_symbols(text).replace("(pi)", "pi")
+    match = re.search(r"(?<![a-zA-Z])pi\s*[=≈]\s*\(?\(?(22)\)?\s*/\s*\(?(7)\)?\)?", cleaned, re.I)
+    if match:
+        return "22/7"
+    if re.search(r"(?<![a-zA-Z])pi\s*[=≈]\s*3\.14\b", cleaned, re.I):
+        return "3.14"
+    return None
 
 
 @dataclass(frozen=True)
@@ -24,16 +65,14 @@ class Line:
 
 
 def variable_for(text: str) -> sp.Symbol:
-    names = set(re.findall(r"[A-Za-z]+", text)) - {"sqrt", "or", "and"}
+    names = set(re.findall(r"[A-Za-z]+", normalize_math_symbols(text))) - RESERVED_NAMES
     if len(names) > 1 or any(len(name) != 1 for name in names):
         raise ValueError("Expected one variable")
     return sp.Symbol(next(iter(names), "x"), real=True)
 
 
 def parse_expression(text: str, variable: sp.Symbol) -> sp.Expr:
-    text = text.strip().translate(OPERATORS)
-    text = re.sub(r"√\s*(\d+(?:\.\d+)?|[A-Za-z])", r"sqrt(\1)", text)
-    text = re.sub(r"√\s*\(", "sqrt(", text)
+    text = normalize_math_symbols(text.strip())
     if not text or len(text) > 400 or "//" in text:
         raise ValueError("Unsupported expression")
 
@@ -43,7 +82,7 @@ def parse_expression(text: str, variable: sp.Symbol) -> sp.Expr:
     if "".join(tokens) != re.sub(r"\s+", "", text):
         raise ValueError("Unsupported symbol")
     for token in tokens:
-        if token.isalpha() and token not in {variable.name, "sqrt"}:
+        if token.isalpha() and token not in {variable.name, "sqrt", "pi"}:
             raise ValueError("Unexpected name")
         if len(token) > 32:
             raise ValueError("Number too large")
@@ -52,7 +91,7 @@ def parse_expression(text: str, variable: sp.Symbol) -> sp.Expr:
     allowed = {name: getattr(sp, name) for name in ("Integer", "Float", "Rational", "Pow", "Add", "Mul")}
     allowed["__builtins__"] = {}
     expr = parse_expr(
-        text, local_dict={variable.name: variable, "sqrt": sp.sqrt},
+        text, local_dict={variable.name: variable, "sqrt": sp.sqrt, "pi": sp.pi},
         global_dict=allowed, transformations=TRANSFORMS, evaluate=False,
     )
     if not isinstance(expr, sp.Expr):
@@ -68,7 +107,8 @@ def parse_expression(text: str, variable: sp.Symbol) -> sp.Expr:
 def parse_line(text: str, variable: sp.Symbol) -> Line:
     if len(text) > 1000:
         raise ValueError("Line too long")
-    alternatives = re.split(r"\s*(?:,|\bor\b|\band\b)\s*", text.strip())
+    cleaned = normalize_math_symbols(text.strip())
+    alternatives = re.split(r"\s*(?:,|\bor\b|\band\b)\s*", cleaned)
     branches: list[Branch] = []
     for alternative in alternatives:
         if "=" not in alternative and len(alternatives) > 1:

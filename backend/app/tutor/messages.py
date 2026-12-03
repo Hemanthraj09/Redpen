@@ -51,12 +51,17 @@ def reframe(g: Guidance, micro: int) -> str:
     if g.product:
         which = "first" if micro == 0 else "second"
         return f"Write {g.product}. What does the {which} term multiply in the other bracket?"
+    fallback = (
+        "What operation did you apply to both sides?"
+        if g.is_equation
+        else "Say in words how you rewrote this step."
+    )
     return {
         "sign_error": "When you move a term across the equals sign, what happens to its sign?",
         "lost_root": "Can you take out a common factor before dividing?",
         "bad_factorisation": "What do you get when you multiply your brackets back out?",
         "arithmetic_slip": "Can you redo that sum one operation at a time?",
-    }.get(g.reason, "What operation did you apply to both sides?")
+    }.get(g.reason, fallback)
 
 
 def hint_prompt(g: Guidance, rung: int, micro: int = 0) -> tuple[str, str]:
@@ -67,8 +72,11 @@ def hint_prompt(g: Guidance, rung: int, micro: int = 0) -> tuple[str, str]:
     if rung == 1:
         template = f"Does line {g.index} follow from {prev}? You can type a corrected line."
     elif rung == 2:
-        facts["concept"] = CONCEPTS[g.reason]
-        template = f"Line {g.index} involves {facts['concept']}. What would you change?"
+        if g.reason == "unclassified_break":
+            template = f"Take a look at line {g.index}. What did you do here?"
+        else:
+            facts["concept"] = CONCEPTS[g.reason]
+            template = f"Line {g.index} involves {facts['concept']}. What would you change?"
     elif rung == 3 and g.probe:
         value = g.probe["value"]
         if g.pair and "prev_expr_value" in g.probe:

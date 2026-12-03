@@ -7,9 +7,10 @@ from uuid import uuid4
 from pydantic import BaseModel
 
 from app.llm import LocalModel
-from app.models import Transcription, VerificationReport
+from app.models import SUPPORTED_TOPICS, Transcription, VerificationReport
 from app.verifier.bounded import bounded
-from app.verifier.steps import check_final, check_transition, verify_steps
+from app.verifier.parse import pi_override
+from app.verifier.steps import _parse_kind, check_final, check_transition, verify_steps
 
 from .maths import Guidance, easier_probe, line_kind, prepare
 from .messages import hint
@@ -40,6 +41,8 @@ class Session:
     index: int | None = None
     anchor: str = ""
     anchor_index: int = 0
+    origin: str = ""
+    pi_approx: str | None = None
     guide: Guidance | None = None
     last: TutorTurn | None = None
     history: list[dict] = field(default_factory=list)
@@ -56,7 +59,8 @@ class Session:
 
 def show_hint(s: Session, model: LocalModel) -> TutorTurn:
     g = s.guide
-    if g is None:
+    # Never reveal R5 unless SymPy verified a concrete repair line.
+    if g is None or (s.rung == 5 and not g.corrected):
         return ask_uncertain(s)
     message = hint(model, g, s.rung, s.micro)
     public_probe = None
@@ -79,29 +83,37 @@ def ask_uncertain(s: Session) -> TutorTurn:
 
 def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTurn]:
     # Confirmation is explicit in the route; all subsequent work uses the student's edited text.
-    report = verify_steps(notebook, confirmed=False) if notebook.problem.topic == "quadratic_equation" else VerificationReport(
+    report = verify_steps(notebook, confirmed=False) if notebook.problem.topic in SUPPORTED_TOPICS else VerificationReport(
         steps=[], first_broken=None, uncertain_steps=[], final_check={"status": "uncertain"})
-    s = Session(notebook, report, anchor=notebook.problem.normalized)
-    if notebook.problem.topic != "quadratic_equation":
+    pi_approx = pi_override(notebook.problem.raw) or pi_override(notebook.notes)
+    problem_kind = bounded(_parse_kind, notebook.problem.normalized) if notebook.problem.legibility == "clear" else None
+    initial_anchor = notebook.problem.normalized if problem_kind == "equation" else ""
+    s = Session(notebook, report, anchor=initial_anchor, origin=initial_anchor, pi_approx=pi_approx)
+    if notebook.problem.topic not in SUPPORTED_TOPICS:
         s.status = "out_of_scope"
-        return s, s.turn("I can check quadratic equations. Could you upload a photo of one?", "none")
+        return s, s.turn("I can check single-variable equations right now. Could you upload a photo of one?", "none")
     if notebook.problem.legibility == "unclear":
         s.index = 0
         return s, ask_uncertain(s)
     target = report.first_broken or next(iter(report.uncertain_steps), None)
     for step in notebook.steps:
+        step_text = step.normalized.strip() or step.raw.strip()
         if step.index == target:
             s.index = target
             if target == report.first_broken:
                 result = next(item for item in report.steps if item.index == target)
-                s.guide = bounded(prepare, s.anchor, step.normalized, notebook.problem.normalized,
-                                  s.anchor_index, target, result.reason_code, result.facts)
+                s.guide = bounded(prepare, s.anchor, step_text, s.origin or s.anchor,
+                                  s.anchor_index, target, result.reason_code, result.facts, s.pi_approx)
                 if s.guide:
                     s.status = "tutoring"
                     return s, show_hint(s, model)
             return s, ask_uncertain(s)
-        if step.legibility == "clear" and bounded(line_kind, step.normalized, notebook.problem.normalized):
-            s.anchor, s.anchor_index = step.normalized, step.index
+        if step.legibility == "clear":
+            step_kind = bounded(_parse_kind, step_text)
+            if step_kind:
+                s.anchor, s.anchor_index = step_text, step.index
+                if not s.origin and step_kind == "equation":
+                    s.origin = step_text
     if report.final_check.status == "ok":
         s.status = "solved"
         return s, s.turn("Your roots check out in the original equation.", "none")
@@ -137,14 +149,15 @@ def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
             step.raw = step.normalized = text
             step.legibility = "clear"
             return recheck(s, updated, model)
-    result = check_transition(s.anchor, text)
+    result = check_transition(s.anchor, text, pi_approx=s.pi_approx)
     s.verdict = result.status
     if result.status == "uncertain":
         return s.turn("I couldn't verify that reading. Could you retype your line?", "corrected_line")
     if result.status == "broken":
         return stall(s, model)
     # An unrelated true arithmetic chain cannot repair an equation.
-    if s.guide and ((bounded(line_kind, text, s.notebook.problem.normalized) == "chain") !=
+    origin = s.origin or s.anchor
+    if s.guide and ((bounded(line_kind, text, origin) == "chain") !=
                     (s.guide.reason == "arithmetic_slip")):
         return stall(s, model)
     if s.guide and s.guide.reason == "arithmetic_slip":
@@ -153,8 +166,7 @@ def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
     elif text.replace(" ", "") == s.anchor.replace(" ", ""):
         return s.turn("That repeats the earlier line. Can you try the rewrite?", "corrected_line")
     s.anchor, s.anchor_index = text, s.index
-    original = s.notebook.problem.normalized
-    if bounded(line_kind, text, original) == "roots" and check_final(original, text).status == "ok":
+    if bounded(line_kind, text, origin) == "roots" and check_final(origin, text, pi_approx=s.pi_approx).status == "ok":
         s.status = "solved"
         return s.turn("That step checks out, and your roots verify in the original equation.", "none")
     s.status = "repaired"
@@ -168,7 +180,7 @@ def arithmetic_repair(g: Guidance, text: str) -> bool:
 
 def recheck(s: Session, updated: Transcription, model: LocalModel) -> TutorTurn:
     revised, turn = start(updated, model)
-    for key in ("notebook", "report", "status", "rung", "index", "guide", "anchor", "anchor_index", "last"):
+    for key in ("notebook", "report", "status", "rung", "index", "guide", "anchor", "anchor_index", "origin", "pi_approx", "last"):
         setattr(s, key, getattr(revised, key))
     s.history.extend(revised.history)
     return turn
@@ -176,17 +188,17 @@ def recheck(s: Session, updated: Transcription, model: LocalModel) -> TutorTurn:
 
 def continue_line(s: Session, text: str, model: LocalModel) -> TutorTurn:
     s.status = "continuing"
-    original = s.notebook.problem.normalized
+    original = s.origin or s.anchor
     kind = bounded(line_kind, text, original)
     if kind == "roots":
-        final = check_final(original, text)
+        final = check_final(original, text, pi_approx=s.pi_approx)
         s.verdict = final.status if final.status != "uncertain" else None
         if final.status == "ok":
             s.status = "solved"
             return s.turn("Your roots check out in the original equation.", "none")
         if final.status == "broken":
             return s.turn("Re-check your last line against the original equation.", "next_line")
-    result = check_transition(s.anchor, text)
+    result = check_transition(s.anchor, text, pi_approx=s.pi_approx)
     s.verdict = result.status
     if result.status == "ok":
         s.anchor, s.anchor_index = text, s.anchor_index + 1
@@ -195,7 +207,8 @@ def continue_line(s: Session, text: str, model: LocalModel) -> TutorTurn:
     if result.status == "broken":
         s.index, s.rung = s.anchor_index + 1, 1
         s.stalls = s.micro = s.arithmetic_errors = 0
-        s.guide = bounded(prepare, s.anchor, text, original, s.anchor_index, s.index, result.reason_code, result.facts)
+        s.guide = bounded(prepare, s.anchor, text, original, s.anchor_index, s.index,
+                          result.reason_code, result.facts, s.pi_approx)
         if s.guide:
             s.status = "tutoring"
             return show_hint(s, model)

@@ -23,51 +23,85 @@ class Guidance:
     product: str = ""
     probe: dict = field(default_factory=dict)
     pair: dict = field(default_factory=dict)
+    is_equation: bool = True
+
+
+def _verify_equation_repair(prior_solutions: sp.Set, candidate: str, variable: sp.Symbol,
+                            pi_approx: str | None = None) -> bool:
+    try:
+        repaired = parse_line(candidate, variable)
+        return prior_solutions.symmetric_difference(real_solutions(repaired, pi_approx)).is_empty is True
+    except Exception:
+        return False
 
 
 def prepare(previous: str, current: str, original: str, previous_index: int, index: int,
-            reason: str, facts: dict) -> Guidance:
+            reason: str, facts: dict, pi_approx: str | None = None) -> Guidance:
     variable = variable_for(original)
     problem = parse_line(original, variable)
-    original_roots = real_solutions(problem)
+    original_roots = real_solutions(problem, pi_approx)
     roots = [math_text(v) for v in original_roots] if isinstance(original_roots, sp.FiniteSet) else []
     line = parse_line(current, variable)
     pair = facts.get("rewrite_pair", {})
     difference = facts.get("difference", "")
     product = ""
+    is_equation = line.kind in {"equation", "roots"}
+    corrected = ""
+    side = ""
+
     if line.kind == "chain":
         # Repair the first false link. A previous equation has no bearing on this sum.
         parts = line.branches[0]
-        left, right = next((a, b) for a, b in zip(parts, parts[1:]) if not equal_expr(a, b))
+        left, _right = next((a, b) for a, b in zip(parts, parts[1:]) if not equal_expr(a, b, pi_approx))
         side = math_text(sp.simplify(left))
         corrected = f"{math_text(left)} = {side}"
     else:
         prior = parse_line(previous, variable)
+        prior_solutions = real_solutions(prior, pi_approx)
         old_left, old_right = prior.branches[0]
+        candidates: list[tuple[str, str]] = []
+
         if len(prior.branches) > 1 or line.kind == "roots":
-            solutions = real_solutions(prior)
-            if not isinstance(solutions, sp.FiniteSet):
-                raise ValueError("Cannot represent these roots")
-            corrected = " or ".join(f"{variable} = {math_text(v)}" for v in sorted(solutions, key=sp.default_sort_key))
-            side = ""
+            if isinstance(prior_solutions, sp.FiniteSet) and len(prior_solutions) > 0:
+                ordered = sorted(prior_solutions, key=sp.default_sort_key)
+                roots_line = " or ".join(f"{variable} = {math_text(v)}" for v in ordered)
+                single_side = math_text(ordered[0]) if len(ordered) == 1 else ""
+                candidates.append((roots_line, single_side))
         elif reason == "square_expansion" and pair:
             squared = parse_expression(pair["prev_expr"], variable)
-            side = math_text(sp.expand(squared))
+            exp_side = math_text(sp.expand(squared))
             product = f"({math_text(squared.base)})({math_text(squared.base)})"
-            corrected = (f"{side} = {math_text(old_right)}" if equal_expr(old_left, squared)
-                         else f"{math_text(old_left)} = {side}")
+            eq = (f"{exp_side} = {math_text(old_right)}" if equal_expr(old_left, squared, pi_approx)
+                  else f"{math_text(old_left)} = {exp_side}")
+            candidates.append((eq, exp_side))
         elif reason == "sign_error":
             new_left = line.branches[0][0]
-            side = math_text(sp.expand(new_left - (old_left - old_right)))
-            corrected = f"{math_text(new_left)} = {side}"
+            rhs = math_text(sp.simplify(sp.expand(new_left - (old_left - old_right))))
+            candidates.append((f"{math_text(new_left)} = {rhs}", rhs))
         else:
-            side = math_text(sp.factor(old_left - old_right))
-            corrected = f"{side} = 0"
-        repaired = parse_line(corrected, variable)
-        if real_solutions(prior).symmetric_difference(real_solutions(repaired)).is_empty is not True:
-            raise ValueError("Cannot verify this repair")
+            # General single-variable equation: prefer keeping the student's isolated LHS when linear/constant.
+            if reason != "bad_factorisation" and len(line.branches) == 1:
+                new_left = line.branches[0][0]
+                rhs_expr = sp.simplify(sp.expand(new_left - (old_left - old_right)))
+                if new_left.free_symbols and not rhs_expr.free_symbols:
+                    rhs = math_text(rhs_expr)
+                    candidates.append((f"{math_text(new_left)} = {rhs}", rhs))
+            factored = math_text(sp.factor(old_left - old_right))
+            candidates.append((f"{factored} = 0", factored))
+            if isinstance(prior_solutions, sp.FiniteSet) and len(prior_solutions) > 0:
+                ordered = sorted(prior_solutions, key=sp.default_sort_key)
+                roots_line = " or ".join(f"{variable} = {math_text(v)}" for v in ordered)
+                single_side = math_text(ordered[0]) if len(ordered) == 1 else ""
+                candidates.append((roots_line, single_side))
+
+        # Only accept a SymPy-verified repair; if none verifies, R5 will be refused as uncertain.
+        for cand_eq, cand_side in candidates:
+            if _verify_equation_repair(prior_solutions, cand_eq, variable, pi_approx):
+                corrected, side = cand_eq, cand_side
+                break
+
     return Guidance(previous, current, previous_index, index, reason, corrected, side, difference,
-                    roots, variable.name, product, facts.get("probe", {}).copy(), pair)
+                    roots, variable.name, product, facts.get("probe", {}).copy(), pair, is_equation)
 
 
 def match_number(written: str, expected: str, variable: str) -> bool:
