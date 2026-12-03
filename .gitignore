@@ -1,0 +1,11 @@
+docs/
+.env
+.cache/
+node_modules/
+dist/
+__pycache__/
+eval/spike/
+.venv/
+.codex/config.toml
+
+
