@@ -2,7 +2,7 @@
 
 Redpen is a local web prototype for Class 10 maths students working through equations, algebraic/trigonometric expressions, right-triangle proofs, statistics, and probability. A student uploads one photo of a question and their handwritten attempt, confirms or edits the verbatim transcription, and lets SymPy check every line to locate the first step that breaks. Instead of printing the full solution, Redpen circles that line in red ink and guides the student to discover and repair the mistake themselves through a counterexample probe and a structured hint ladder.
 
-- **Demo video:** _[Add link to ≤ 5 minute demo video before submission]_
+- **Demo video:** [Watch demo video (Redpen.mp4)](./Redpen.mp4)
 
 ---
 
