@@ -139,6 +139,11 @@ def _inspect(previous: str, current: str, variable_name: str | None,
                 prev_names = set(re.findall(r"[A-Za-z]+", normalize_math_symbols(previous))) if previous.strip() else set()
                 if parts[0].name not in prev_names:
                     parts = parts[1:]
+                elif parts[0] is line.variable:
+                    if any(not algebra.equal_expr(a, b, pi_approx) for a, b in zip(parts[1:], parts[2:])):
+                        return Transition("broken", False, "arithmetic_slip", {"prev": previous, "next": current})
+                    return _compare(parse_line(previous, var), Line("roots", ((parts[0], parts[-1]),), var),
+                                    previous, current, pi_approx)
             for left, right in zip(parts, parts[1:]):
                 if not algebra.equal_expr(left, right, pi_approx):
                     return Transition("broken", False, "arithmetic_slip", {"prev": previous, "next": current})
@@ -183,6 +188,35 @@ def check_final(original: str, claimed: str, pi_approx: str | None = None) -> Fi
     return bounded(_final, original, claimed, pi_approx) or FinalCheck(status="uncertain")
 
 
+def _branch_group(anchor: str, candidates: list[str], pi_approx: str | None) -> tuple[int, str] | None:
+    """Return (count, combined_roots) if consecutive same-kind lines partition anchor's solution set."""
+    var = variable_for(anchor)
+    expected = algebra.step_values(parse_line(anchor, var), pi_approx)
+    if not isinstance(expected, sp.FiniteSet) or len(expected) < 2:
+        return None
+    kind, covered, roots = None, sp.S.EmptySet, []
+    for idx, text in enumerate(candidates):
+        line = parse_line(text, var)
+        if line.kind == "chain":
+            p = line.branches[0]
+            if not (len(p) >= 3 and p[0] is var and all(not e.free_symbols for e in p[1:])
+                    and all(algebra.equal_expr(a, b, pi_approx) for a, b in zip(p[1:], p[2:]))):
+                return None
+            line = Line("roots", ((p[0], p[-1]),), var)
+        kind = kind or line.kind
+        if line.kind not in {"equation", "roots"} or line.kind != kind:
+            return None
+        vals = algebra.step_values(line, pi_approx)
+        if not vals or not vals.is_proper_subset(expected):
+            return None
+        covered = covered.union(vals)
+        if line.kind == "roots":
+            roots.append(f"{var} = {algebra.math_text(line.branches[0][1])}")
+        if idx >= 1 and covered.symmetric_difference(expected).is_empty is True:
+            return idx + 1, (" or ".join(roots) if roots else "")
+    return None
+
+
 def verify_steps(transcription: Transcription, *, confirmed: bool = False) -> VerificationReport:
     # Delegate specialized Class 10 domains (right-triangle trig, statistics, probability) to SymPy verifiers.
     for domain_verifier in (verify_triangle, verify_stats, verify_probability):
@@ -200,8 +234,12 @@ def verify_steps(transcription: Transcription, *, confirmed: bool = False) -> Ve
     results: list[StepResult] = []
     uncertain: list[int] = []
     first_broken = None
+    skip_until, grouped_roots = 0, ""
 
-    for step in transcription.steps:
+    for pos, step in enumerate(transcription.steps):
+        if pos < skip_until:
+            results.append(StepResult(index=step.index, status="ok"))
+            continue
         step_text = step.normalized.strip() or step.raw.strip()
         if step.legibility == "unclear" and not confirmed:
             verdict = Transition("uncertain")
@@ -227,6 +265,13 @@ def verify_steps(transcription: Transcription, *, confirmed: bool = False) -> Ve
                 verdict = Transition("ok", False, facts={"identity_note": True})
             else:
                 verdict = check_transition(anchor, step_text, pi_approx=pi_approx)
+                if verdict.reason_code == "lost_root":
+                    tail = transcription.steps[pos:]
+                    stop = next((k for k, s in enumerate(tail) if not confirmed and s.legibility == "unclear"), len(tail))
+                    cands = [s.normalized.strip() or s.raw.strip() for s in tail[:stop]]
+                    if (group := bounded(_branch_group, anchor, cands, pi_approx)) is not None:
+                        skip_until, grouped_roots = pos + group[0], group[1] or grouped_roots
+                        verdict = Transition("ok", False)
                 if verdict.status == "uncertain" and bounded(_is_identity_note, step_text, pi_approx) is True:
                     verdict = Transition("ok", False, facts={"identity_note": True})
                 elif verdict.parseable:
@@ -247,7 +292,7 @@ def verify_steps(transcription: Transcription, *, confirmed: bool = False) -> Ve
     elif origin_kind == "expression":
         claimed = anchor if (anchor and bounded(_is_constant_expr, anchor) is True) else ""
     else:
-        claimed = last_step
+        claimed = grouped_roots if (grouped_roots and skip_until == len(transcription.steps)) else last_step
     if first_broken is None and not uncertain and origin and claimed and problem_clear:
         final = check_final(origin, claimed, pi_approx=pi_approx)
     return VerificationReport(steps=results, first_broken=first_broken,

@@ -6,7 +6,14 @@ export interface WrittenLine {
 }
 
 export interface Problem extends WrittenLine {
-  topic: "quadratic_equation" | "single_variable_equation" | "single_variable_expression" | "other";
+  topic:
+    | "quadratic_equation"
+    | "single_variable_equation"
+    | "single_variable_expression"
+    | "statistics"
+    | "probability"
+    | "class10_maths"
+    | "other";
   legibility: Legibility;
 }
 

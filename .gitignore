@@ -7,5 +7,7 @@ __pycache__/
 eval/spike/
 .venv/
 .codex/config.toml
+AGENTS.md
+status.md
 
 

@@ -24,8 +24,8 @@ def normalize_math_symbols(text: str) -> str:
     Purely syntactic notation conversion: never repairs or alters mathematical meaning.
     """
     text = text.translate(OPERATORS)
-    # Strip leading "therefore" markers and trailing Indian-notebook "//" answer marks.
-    text = re.sub(r"^\s*(?:∴|\\therefore)\s*", "", text)
+    # Strip leading "therefore" / implication arrows and trailing Indian-notebook "//" answer marks.
+    text = re.sub(r"^\s*(?:∴|\\therefore|⇒|→|=>|->|\\implies|\\Rightarrow)\s*", "", text)
     text = re.sub(r"\s*//\s*$", "", text)
     # Unwrap simple LaTeX wrappers that local vision models occasionally emit in normalized fields.
     text = re.sub(r"\\left\s*([(\[{|])", r"\1", text)

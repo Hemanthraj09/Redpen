@@ -52,8 +52,12 @@ def _safe(message: str, g: Guidance) -> bool:
             # English prose around punctuation like "(x = ...)" can yield unmatched brackets.
             continue
 
-    # Match a stated list of roots (numeric or symbolic surd/pi). A single probe value can itself be a root.
+    # Match a stated list of roots (numeric or symbolic surd/pi), ignoring rewrite-pair probe expressions.
     root_text = scan_text.replace("(pi)", "pi")
+    for own in (g.pair.values() if g.pair else ()):
+        if own:
+            own_norm = normalize_math_symbols(own).replace("(pi)", "pi")
+            root_text = root_text.replace(own_norm, " ").replace(own, " ")
     matched_roots = bool(g.roots)
     for raw_root in g.roots:
         cv = canonical(raw_root)
@@ -111,7 +115,7 @@ def _safe(message: str, g: Guidance) -> bool:
     # Non-constant target: allow product-form reframes and quotes of the student's own lines;
     # reject any other already-expanded equivalent expression (polynomial, surd, pi or trig).
     for _, expr in fragments:
-        if any(expr == s for s in own_sides):
+        if any(expr == s or (expr == sp.expand(expr) and s == sp.expand(s) and equal_expr(expr, s)) for s in own_sides):
             continue
         if expr == sp.expand(expr) and equal_expr(expr, target):
             return False

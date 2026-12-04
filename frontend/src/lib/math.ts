@@ -3,7 +3,10 @@ import katex from "katex";
 /** True when text contains ordinary English prose (e.g. "Given ... find the value of ..."). */
 export function hasProseWords(input: string): boolean {
   const words = input.match(/\b[A-Za-z]{4,}\b/g) ?? [];
-  const mathWords = new Set(["sqrt", "theta", "cosec", "frac", "left", "right", "times", "cdot", "circ", "text", "boxed"]);
+  const mathWords = new Set([
+    "sqrt", "theta", "cosec", "frac", "left", "right", "times", "cdot", "circ", "text", "boxed",
+    "therefore", "perp", "base",
+  ]);
   return words.some((word) => !mathWords.has(word.toLowerCase()));
 }
 

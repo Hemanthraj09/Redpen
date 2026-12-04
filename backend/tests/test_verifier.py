@@ -194,3 +194,55 @@ def test_valid_unusual_quadratic_paths_never_false_flagged(problem: str, steps: 
     assert report.final_check.status == "ok"
 
 
+def test_variable_chain_arrows_rational_and_surd_roots() -> None:
+    # Variable-starting chain: valid root passes, bad arithmetic still fails as arithmetic_slip.
+    assert check_transition("2x - 6 = 0", "x = (5 + 1)/2 = 3").status == "ok"
+    assert check_transition("2x - 6 = 0", "x = (5 + 1)/2 = 4").reason_code == "arithmetic_slip"
+    # Leading implication arrows strip cleanly without false flags.
+    rep = verify_steps(notebook("x^2 - 5x + 6 = 0", ["⇒ (x - 2)(x - 3) = 0", "-> x = 2 or x = 3"], []))
+    assert [s.status for s in rep.steps] == ["ok", "ok"] and rep.final_check.status == "ok"
+    # Rational cross-multiplication and exact surd / double roots pass cleanly.
+    assert check_transition("x + 1/x = 3", "x^2 + 1 = 3x").status == "ok"
+    assert check_transition("x^2 - 2x - 1 = 0", "x = 1 ± √2").status == "ok"
+    assert check_final("x^2 - 6x + 9 = 0", "x = 3, 3").status == "ok"
+    # Symbolic formula lines never false-flag as broken.
+    for line in ("a = 1, b = -5, c = 6", "D = b^2 - 4ac", "x = (-b ± √D)/2a"):
+        assert check_transition("x^2 - 5x + 6 = 0", line).status == "uncertain"
+    assert check_transition("x^2 - 5x + 6 = 0", "√25 = 5").status == "ok"
+
+
+@pytest.mark.parametrize(
+    "problem,steps",
+    [
+        ("x^2 - 5x + 6 = 0", ["x = (5+1)/2 = 3", "x = (5-1)/2 = 2"]),
+        ("x^2 - 5x + 6 = 0", ["(x - 2)(x - 3) = 0", "x - 2 = 0", "x - 3 = 0", "x = 2", "x = 3"]),
+        ("x^2 - 5x + 6 = 0", ["x = (5 ± 1)/2", "x = 3", "x = 2"]),
+        ("x^2 - 5x + 6 = 0", ["x = 2", "x = 3"]),
+    ],
+    ids=["sep-formula-chains", "sep-linear-factors", "sep-after-pm", "sep-plain-roots"],
+)
+def test_separate_line_roots_cover_solution_set(problem: str, steps: list[str]) -> None:
+    report = verify_steps(notebook(problem, steps, []))
+    assert all(s.status == "ok" for s in report.steps)
+    assert report.first_broken is None and not report.uncertain_steps
+    assert report.final_check.status == "ok"
+
+
+@pytest.mark.parametrize(
+    "problem,steps,expected_break",
+    [
+        ("x^2 - 9 = 0", ["x = 3"], 1),
+        ("x^2 - 5x + 6 = 0", ["x = 2"], 1),
+        ("x^2 - 5x + 6 = 0", ["x = 2", "x = 5"], 1),
+        ("x^2 - 5x + 6 = 0", ["x = 3", "x^2 = 9"], 1),
+    ],
+    ids=["V17-single-root", "missing-second-root", "wrong-second-root", "unrelated-followup"],
+)
+def test_separate_line_roots_still_flag_real_lost_root(problem: str, steps: list[str], expected_break: int) -> None:
+    report = verify_steps(notebook(problem, steps, []))
+    assert report.first_broken == expected_break
+    assert report.steps[expected_break - 1].reason_code == "lost_root"
+
+
+
+

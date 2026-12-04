@@ -47,7 +47,8 @@ def _verify_expression_repair(prev_expr: sp.Expr, candidate: str, variable: sp.S
 
 def prepare(previous: str, current: str, original: str, previous_index: int, index: int,
             reason: str, facts: dict, pi_approx: str | None = None) -> Guidance:
-    if facts.get("triangle"):
+    if facts.get("triangle") or facts.get("domain") in {"statistics", "probability"}:
+        answer = str(facts.get("answer", ""))
         return Guidance(
             previous=str(facts.get("prev", previous)),
             current=current,
@@ -57,13 +58,13 @@ def prepare(previous: str, current: str, original: str, previous_index: int, ind
             corrected=str(facts.get("expected_repair", "")),
             corrected_side=str(facts.get("expected_side", "")),
             difference="",
-            roots=[],
-            variable=str(facts.get("angle", "theta")),
+            roots=[answer] if answer else [],
+            variable=str(facts.get("angle", "x")),
             is_equation=True,
         )
-    variable = variable_for(original)
-    problem = parse_line(original, variable)
-    if problem.kind in {"equation", "roots"}:
+    variable = variable_for(original or current)
+    problem = parse_line(original, variable) if original.strip() else None
+    if problem is not None and problem.kind in {"equation", "roots"}:
         original_roots = real_solutions(problem, pi_approx)
         roots = [math_text(v) for v in original_roots] if isinstance(original_roots, sp.FiniteSet) else []
     else:

@@ -1,13 +1,13 @@
 """Small smoke-test evaluation harness for Redpen.
 
 Reads owner-authored labels from eval/expected.json and runs transcription + SymPy
-verification on eval/photos/* (and eval/heldout/* ONLY when --include-heldout is passed).
+verification on eval/Test-cases/* (and eval/heldout/* ONLY when --include-heldout is passed).
 
 Expected JSON shape (authored by the repo owner before the first eval run):
 {
   "cases": [
     {
-      "photo": "photos/sample.jpg",
+      "photo": "Test-cases/sample.jpg",
       "split": "dev",
       "expected_steps": ["(y - 4)^2 = 9", "y^2 + 16 = 9"],
       "expected_first_broken": 2,

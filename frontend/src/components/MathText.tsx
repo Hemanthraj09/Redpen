@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { renderKatex } from "../lib/math";
+import { hasProseWords, renderKatex } from "../lib/math";
 
 interface MathTextProps {
   value: string;
@@ -7,12 +7,20 @@ interface MathTextProps {
   displayMode?: boolean;
 }
 
-/** Render a single maths expression with KaTeX, falling back cleanly while typing. */
+/** Render a single maths expression with KaTeX, falling back cleanly for prose or partial typing. */
 export function MathText({ value, className = "", displayMode = false }: MathTextProps) {
-  const rendered = useMemo(() => renderKatex(value, displayMode), [value, displayMode]);
+  const prose = useMemo(() => hasProseWords(value), [value]);
+  const rendered = useMemo(
+    () => (prose ? { html: "", ok: false } : renderKatex(value, displayMode)),
+    [value, displayMode, prose]
+  );
 
   if (!value.trim()) {
     return <span className={`font-mono text-graphite ${className}`}>—</span>;
+  }
+
+  if (prose) {
+    return <span className={`font-serif text-ink ${className}`}>{value}</span>;
   }
 
   if (!rendered.ok) {

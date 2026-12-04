@@ -17,6 +17,9 @@ CONCEPTS = {
     "bad_factorisation": "checking factors by multiplying them back out",
     "arithmetic_slip": "the arithmetic in this line",
     "trig_ratio": "the right-triangle ratio definitions (sin, cos, tan) and Pythagoras' theorem",
+    "counting_outcomes": "counting all possible and favourable outcomes for the experiment",
+    "probability_formula": "the probability ratio (favourable outcomes divided by total outcomes)",
+    "stats_formula": "the grouped-data formula and making sure every given value is included",
     "extra_root": "multiplying both sides by something that can be zero",
     "unclassified_break": "how this line follows from the one before",
 }
@@ -28,6 +31,9 @@ REASONS = {
     "bad_factorisation": "Multiplying the factors must reproduce the previous expression.",
     "arithmetic_slip": "The two sides of this arithmetic step must give the same value.",
     "trig_ratio": "Each ratio must match opposite, adjacent, and hypotenuse from Pythagoras' theorem.",
+    "counting_outcomes": "Count every possible outcome carefully (for independent events like dice or coins, multiply the outcomes).",
+    "probability_formula": "Probability equals the number of favourable outcomes divided by the total possible outcomes.",
+    "stats_formula": "Include every required term in the statistics formula (such as class size h or class mark).",
     "unclassified_break": "This version preserves the solutions of the earlier line.",
 }
 SYSTEM = """Language: en. You are Redpen, a warm, patient Class 10 maths tutor speaking directly to the student.
@@ -64,6 +70,9 @@ def reframe(g: Guidance, micro: int) -> str:
         "bad_factorisation": "What do you get when you multiply your brackets back out?",
         "arithmetic_slip": "Can you redo that sum one operation at a time?",
         "trig_ratio": "Which sides of the right triangle correspond to opposite, adjacent, and hypotenuse here?",
+        "counting_outcomes": "For each outcome of the first event, how many outcomes can the second have—do we add or multiply them?",
+        "probability_formula": "How many favourable outcomes did you find, and what is the total number of equally likely outcomes?",
+        "stats_formula": "Look back at every given value in the question—did your formula include all of them?",
     }.get(g.reason, fallback)
 
 

@@ -6,8 +6,23 @@ from pydantic import BaseModel, Field, JsonValue
 
 Legibility = Literal["clear", "unclear"]
 Status = Literal["ok", "broken", "uncertain"]
-Topic = Literal["quadratic_equation", "single_variable_equation", "single_variable_expression", "other"]
-SUPPORTED_TOPICS = frozenset({"quadratic_equation", "single_variable_equation", "single_variable_expression"})
+Topic = Literal[
+    "quadratic_equation",
+    "single_variable_equation",
+    "single_variable_expression",
+    "statistics",
+    "probability",
+    "class10_maths",
+    "other",
+]
+SUPPORTED_TOPICS = frozenset({
+    "quadratic_equation",
+    "single_variable_equation",
+    "single_variable_expression",
+    "statistics",
+    "probability",
+    "class10_maths",
+})
 
 
 class WrittenLine(BaseModel):

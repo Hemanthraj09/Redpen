@@ -227,3 +227,41 @@ def test_out_of_scope_and_root_check_probe():
     assert reply(s, "probe_yesno", [True, False], FakeLLM()).expects == "text"
     assert reply(s, "corrected_line", "x = 0 or x = 5", FakeLLM()).status == "solved"
 
+
+def test_all_fallback_templates_pass_leak_check_and_ollama_down_uploads() -> None:
+    from app.tutor.maths import Guidance
+    from app.tutor.messages import hint_prompt
+    # Every break reason's R1-R4 fallback template must pass safe_message (including quoting student's own expanded side).
+    g_fact = Guidance(
+        "x^2 - 5x + 6 = 0", "(x + 2)(x + 3) = 0", 0, 1, "bad_factorisation",
+        "(x - 2)*(x - 3) = 0", "(x - 2)*(x - 3)", "", ["2", "3"], "x", "",
+        {"variable": "x", "value": 1, "prev_expr_value": 2, "next_expr_value": 12},
+        {"prev_expr": "x^2-5x+6", "next_expr": "(x+2)(x+3)"},
+    )
+    for rung in (1, 2, 3, 4):
+        _, tmpl = hint_prompt(g_fact, rung, 0)
+        assert safe_message(tmpl, g_fact, rung), f"R{rung} template rejected: {tmpl}"
+    # Real leaks on the same fixture must still be blocked.
+    for leaked in (
+        "The roots are 2 and 3.",
+        "Try x = 2 or x = 3 instead.",
+        "Your (x+2)(x+3) is wrong; the roots are 2 and 3.",
+        "It should be (x - 2)(x - 3) = 0.",
+        "Expanding gives (x - 2)*(x - 3) = 0.",
+    ):
+        assert not safe_message(leaked, g_fact, 3), f"Expected leak rejected: {leaked}"
+    # In a lost_root case where student wrote "x = 3", mentioning both roots must still be caught as a leak.
+    g_lost = Guidance(
+        "x^2 - 5x + 6 = 0", "x = 3", 0, 1, "lost_root",
+        "x = 2 or x = 3", "", "", ["2", "3"], "x", "",
+        {"variable": "x", "value": 2, "prev_holds": True, "next_holds": False},
+    )
+    assert not safe_message("Try x = 2 or x = 3.", g_lost, 2)
+    assert not safe_message("The roots are 2 and x = 3.", g_lost, 2)
+
+    client = TestClient(app)
+    assert client.post("/api/transcribe", files={"image": ("empty.jpg", b"", "image/jpeg")}).status_code == 422
+    assert client.post("/api/transcribe", files={"image": ("notes.txt", b"hello", "text/plain")}).status_code == 422
+    assert client.post("/api/session/stale-id/reply", json={"type": "text", "payload": "hi"}).status_code == 404
+
+

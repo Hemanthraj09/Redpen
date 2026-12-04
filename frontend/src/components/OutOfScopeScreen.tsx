@@ -16,7 +16,7 @@ export function OutOfScopeScreen({ message, problemText, onReset }: OutOfScopeSc
         </div>
 
         <h2 id="oos-heading" className="mt-4 font-serif text-2xl font-medium text-ink sm:text-3xl">
-          I can check single-variable equations and expressions right now.
+          I can check Class 10 maths questions right now.
         </h2>
         <p className="mt-2.5 text-base text-graphite">{message}</p>
 
@@ -28,7 +28,7 @@ export function OutOfScopeScreen({ message, problemText, onReset }: OutOfScopeSc
         )}
 
         <p className="mt-4 text-sm text-graphite">
-          Redpen verifies single-variable equations, polynomials, surds, pi and standard trig symbolically rather than guessing on other topics.
+          Upload a clear photo of a Class 10 maths problem and your handwritten steps so SymPy can check your working line by line.
         </p>
 
         <div className="mt-6 border-t border-rule pt-5">

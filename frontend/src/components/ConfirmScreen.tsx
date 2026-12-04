@@ -22,11 +22,13 @@ export function ConfirmScreen({
 }: ConfirmScreenProps) {
   const [draft, setDraft] = useState<Transcription>(() => {
     const copy = structuredClone(initial);
-    // If OCR left normalized blank on a step but filled raw, show the raw reading so it isn't lost.
-    copy.steps = copy.steps.map((s) => ({
-      ...s,
-      normalized: s.normalized.trim() ? s.normalized : s.raw,
-    }));
+    // For probability/statistics, raw preserves labels and verbatim mistakes without over-eager normalization.
+    const preferRaw = copy.problem.topic === "probability" || copy.problem.topic === "statistics";
+    copy.steps = copy.steps.map((s) => {
+      const cleanRaw = s.raw.replace(/\s*\n\s*/g, " ").trim();
+      const chosen = preferRaw ? cleanRaw || s.normalized.trim() : s.normalized.trim() || cleanRaw;
+      return { ...s, normalized: chosen };
+    });
     return copy;
   });
   const [confirmedUnclear, setConfirmedUnclear] = useState<number[]>([]);

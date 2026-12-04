@@ -35,6 +35,8 @@ Fill the JSON fields like this:
 
 VERBATIM rule (most important): copy what is written, even when it is mathematically wrong.
 Do not solve, correct, complete, simplify, reorder or insert anything. Wrong lines matter most.
+Keep the exact same numbers, signs, and operators in BOTH raw and normalized—never fix an arithmetic
+or formula mistake when writing normalized.
 Example: if the page shows "(y - 4)^2 = 9" and then "y^2 + 16 = 9", step 2 is exactly
 "y^2 + 16 = 9" with no -8y term added.
 
@@ -45,8 +47,14 @@ Ignore crossed-out work and say so in notes. Ignore faint writing that shows thr
 topic is "quadratic_equation" for a one-variable quadratic equation, "single_variable_equation"
 for another one-variable equation (such as linear, cubic, sqrt, pi, or a word problem whose
 working solves a single-variable equation), "single_variable_expression" for simplifying,
-expanding, factorising or evaluating a one-variable or trig expression without "=", otherwise
-"other". If there are several questions, read the first one with working and say so in notes.
+expanding, factorising or evaluating a one-variable or trig expression without "=",
+"statistics" for mean, median, mode or frequency distributions, "probability" for probability
+of events (dice, coins, cards, balls), "class10_maths" for any other Class 10 maths problem
+(such as pairs of linear equations, arithmetic progressions, coordinate geometry, geometry or
+mensuration), and "other" only if the photo is not a maths problem. For statistics and
+probability steps, keep short labels such as total outcomes, cf, mean, median, mode, or P(...)
+in normalized as well as raw. If there are several questions, read the first one with working
+and say so in notes.
 Keep notes short and about the transcription only. Return JSON only."""
 PROMPT = "Return the transcription JSON for this notebook photo."
 CACHE = PROJECT_ROOT / "backend/.cache/transcription"

@@ -10,6 +10,8 @@ from app.llm import LocalModel
 from app.models import SUPPORTED_TOPICS, StudentStep, Transcription, VerificationReport
 from app.verifier.bounded import bounded
 from app.verifier.parse import pi_override
+from app.verifier.probability import verify_probability
+from app.verifier.stats import verify_stats
 from app.verifier.steps import _parse_kind, check_final, check_transition, verify_steps
 from app.verifier.triangle import verify_triangle
 
@@ -82,6 +84,16 @@ def ask_uncertain(s: Session) -> TutorTurn:
     return s.turn(f"I can't tell how you got from {prev} to line {s.index}. What did you do there?", "text")
 
 
+def _domain_verifier(report: VerificationReport):
+    """Return the specialized SymPy verifier if this report came from a domain module."""
+    if any(r.facts.get("triangle") for r in report.steps):
+        return "triangle", verify_triangle
+    for name, fn in (("statistics", verify_stats), ("probability", verify_probability)):
+        if any(r.facts.get("domain") == name for r in report.steps):
+            return name, fn
+    return None, None
+
+
 def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTurn]:
     # Confirmation is explicit in the route; all subsequent work uses the student's edited text.
     report = verify_steps(notebook, confirmed=False) if notebook.problem.topic in SUPPORTED_TOPICS else VerificationReport(
@@ -92,13 +104,14 @@ def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTur
     s = Session(notebook, report, anchor=initial_anchor, origin=initial_anchor, pi_approx=pi_approx)
     if notebook.problem.topic not in SUPPORTED_TOPICS:
         s.status = "out_of_scope"
-        return s, s.turn("I can check single-variable equations and expressions right now. Could you upload a photo of one?", "none")
+        return s, s.turn("I can check Class 10 maths questions right now. Could you upload a photo of a maths problem?", "none")
     if notebook.problem.legibility == "unclear":
         s.index = 0
         return s, ask_uncertain(s)
     target = report.first_broken or next(iter(report.uncertain_steps), None)
+    prefer_raw = notebook.problem.topic in {"probability", "statistics"}
     for step, result in zip(notebook.steps, report.steps):
-        step_text = step.normalized.strip() or step.raw.strip()
+        step_text = (step.raw.strip() or step.normalized.strip()) if prefer_raw else (step.normalized.strip() or step.raw.strip())
         if step.index == target:
             s.index = target
             if target == report.first_broken:
@@ -110,7 +123,7 @@ def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTur
             return s, ask_uncertain(s)
         if result.facts.get("identity_note") or result.facts.get("prose_setup"):
             continue
-        if result.facts.get("triangle") and step.legibility == "clear":
+        if (result.facts.get("triangle") or result.facts.get("domain") in {"statistics", "probability"}) and step.legibility == "clear":
             s.anchor, s.anchor_index = step_text, step.index
             continue
         if step.legibility == "clear":
@@ -122,8 +135,13 @@ def start(notebook: Transcription, model: LocalModel) -> tuple[Session, TutorTur
                     s.origin = next_anchor
     if report.final_check.status == "ok":
         s.status = "solved"
-        if any(r.facts.get("triangle") for r in report.steps):
+        domain, _ = _domain_verifier(report)
+        if domain == "triangle":
             msg = "Your right-triangle ratios and final value check out."
+        elif domain == "statistics":
+            msg = "Your statistics steps and final value check out."
+        elif domain == "probability":
+            msg = "Your outcome counts and final probability check out."
         elif bounded(_parse_kind, s.origin) == "expression":
             msg = "Your final expression matches the original."
         else:
@@ -161,8 +179,9 @@ def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
             step.raw = step.normalized = text
             step.legibility = "clear"
             return recheck(s, updated, model)
-    if any(r.facts.get("triangle") for r in s.report.steps) and s.index is not None:
-        return _repair_triangle(s, text, model)
+    domain, domain_fn = _domain_verifier(s.report)
+    if domain_fn is not None and s.index is not None:
+        return _repair_domain(s, text, model, domain_fn)
     result = check_transition(s.anchor, text, pi_approx=s.pi_approx)
     s.verdict = result.status
     if result.status == "uncertain":
@@ -187,8 +206,8 @@ def repair(s: Session, text: str, model: LocalModel) -> TutorTurn:
     return s.turn("That step checks out. What is your next line?", "next_line")
 
 
-def _repair_triangle(s: Session, text: str, model: LocalModel) -> TutorTurn:
-    """Re-verify a student's repaired step inside a right-triangle SOH-CAH-TOA proof."""
+def _repair_domain(s: Session, text: str, model: LocalModel, verifier_fn) -> TutorTurn:
+    """Re-verify a student's repaired step inside a domain SymPy verifier (triangle/statistics/probability)."""
     updated = s.notebook.model_copy(deep=True)
     updated.steps = [step for step in updated.steps if step.index <= s.index]
     target = next((step for step in updated.steps if step.index == s.index), None)
@@ -197,7 +216,7 @@ def _repair_triangle(s: Session, text: str, model: LocalModel) -> TutorTurn:
     target.raw = target.normalized = text
     target.legibility = "clear"
     updated.final_answer = None
-    rep = verify_triangle(updated, confirmed=True)
+    rep = verifier_fn(updated, confirmed=True)
     step_res = next((r for r in rep.steps if r.index == s.index), None) if rep else None
     if step_res is None or step_res.status == "uncertain":
         s.verdict = "uncertain"
@@ -229,12 +248,13 @@ def recheck(s: Session, updated: Transcription, model: LocalModel) -> TutorTurn:
 
 def continue_line(s: Session, text: str, model: LocalModel) -> TutorTurn:
     s.status = "continuing"
-    if any(r.facts.get("triangle") for r in s.report.steps):
+    domain, domain_fn = _domain_verifier(s.report)
+    if domain_fn is not None:
         updated = s.notebook.model_copy(deep=True)
         next_idx = len(updated.steps) + 1
         updated.steps.append(StudentStep(index=next_idx, raw=text, normalized=text, legibility="clear", alt_readings=[]))
         updated.final_answer = None
-        rep = verify_triangle(updated, confirmed=True)
+        rep = domain_fn(updated, confirmed=True)
         step_res = rep.steps[-1] if rep and rep.steps else None
         s.verdict = step_res.status if step_res else "uncertain"
         if step_res and step_res.status == "ok":
@@ -242,7 +262,12 @@ def continue_line(s: Session, text: str, model: LocalModel) -> TutorTurn:
             s.anchor, s.anchor_index, s.index = text, next_idx, None
             if rep.final_check.status == "ok":
                 s.status = "solved"
-                return s.turn("Your right-triangle ratios and final value check out.", "none")
+                done_msg = {
+                    "triangle": "Your right-triangle ratios and final value check out.",
+                    "statistics": "Your statistics steps and final value check out.",
+                    "probability": "Your outcome counts and final probability check out.",
+                }[domain]
+                return s.turn(done_msg, "none")
             return s.turn("That follows. What is your next line?", "next_line")
         if step_res and step_res.status == "broken":
             s.notebook, s.report = updated, rep
