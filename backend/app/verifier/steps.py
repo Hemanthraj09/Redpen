@@ -14,7 +14,9 @@ from .parse import (
     RESERVED_NAMES, Line, normalize_math_symbols, parse_identity_sides, parse_line, pi_override, variable_for,
 )
 from .probes import make_expression_probe, make_probe
+from .probability import verify_probability
 from .reasons import reason_for, reason_for_expression, rewrite_pair
+from .stats import verify_stats
 from .triangle import verify_triangle
 
 
@@ -131,10 +133,17 @@ def _inspect(previous: str, current: str, variable_name: str | None,
     try:
         if line.kind == "chain":
             parts = line.branches[0]
+            # For an auxiliary symbol chain (e.g. D = 4 + 4 = 8), check only the numeric segments after it.
+            if (len(parts) >= 3 and isinstance(parts[0], sp.Symbol)
+                    and all(not p.free_symbols for p in parts[1:])):
+                prev_names = set(re.findall(r"[A-Za-z]+", normalize_math_symbols(previous))) if previous.strip() else set()
+                if parts[0].name not in prev_names:
+                    parts = parts[1:]
             for left, right in zip(parts, parts[1:]):
                 if not algebra.equal_expr(left, right, pi_approx):
-                    return Transition("broken", True, "arithmetic_slip", {"prev": previous, "next": current})
-            return Transition("ok", True)
+                    return Transition("broken", False, "arithmetic_slip", {"prev": previous, "next": current})
+            # Pure-numeric or auxiliary-symbol chains must not overwrite the active equation anchor.
+            return Transition("ok", False)
         return _compare(parse_line(previous, var), line, previous, current, pi_approx)
     except Exception:
         # Parsing succeeded, so A1 still permits this line to anchor the next check.
@@ -175,10 +184,11 @@ def check_final(original: str, claimed: str, pi_approx: str | None = None) -> Fi
 
 
 def verify_steps(transcription: Transcription, *, confirmed: bool = False) -> VerificationReport:
-    # Delegate right-triangle SOH-CAH-TOA proofs (opp/adj/hyp) to the isolated triangle verifier.
-    triangle_report = verify_triangle(transcription, confirmed=confirmed)
-    if triangle_report is not None:
-        return triangle_report
+    # Delegate specialized Class 10 domains (right-triangle trig, statistics, probability) to SymPy verifiers.
+    for domain_verifier in (verify_triangle, verify_stats, verify_probability):
+        domain_report = domain_verifier(transcription, confirmed=confirmed)
+        if domain_report is not None:
+            return domain_report
     problem = transcription.problem
     pi_approx = pi_override(problem.raw) or pi_override(transcription.notes)
     problem_clear = confirmed or problem.legibility == "clear"

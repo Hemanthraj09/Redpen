@@ -138,3 +138,59 @@ def test_infinite_extra_roots_have_a_counterexample() -> None:
         "variable": "y", "value": 1, "prev_holds": False, "next_holds": True,
     }
 
+
+@pytest.mark.parametrize(
+    "problem,discriminant_line",
+    [
+        ("x^2 - 5x + 6 = 0", "D = (-5)^2 - 4(1)(6) = 1"),
+        ("x^2 - 2x - 1 = 0", "D = 4 + 4 = 8"),
+        ("2x^2 - 7x + 3 = 0", "D = (-7)^2 - 4(2)(3) = 25"),
+    ],
+    ids=["D-quad-1", "D-quad-8", "D-quad-25"],
+)
+def test_formula_discriminant_chains_not_false_flagged(problem: str, discriminant_line: str) -> None:
+    verdict = check_transition(problem, discriminant_line)
+    assert verdict.status == "ok"
+
+
+def test_numeric_chain_does_not_overwrite_equation_anchor() -> None:
+    data = notebook("x^2 - 5x + 6 = 0", ["25 - 24 = 1", "x = (5 ± 1)/2", "x = 3 or x = 2"], [])
+    report = verify_steps(data)
+    assert [s.status for s in report.steps] == ["ok", "ok", "ok"]
+    assert report.first_broken is None and not report.uncertain_steps
+    assert report.final_check.status == "ok"
+
+
+@pytest.mark.parametrize(
+    "problem,broken_line",
+    [
+        ("x^2 - 2x - 1 = 0", "D = 4 + 4 = 9"),
+        ("x^2 - 5x + 6 = 0", "D = (-5)^2 - 4(1)(6) = 49"),
+    ],
+    ids=["D-slip-9", "D-slip-49"],
+)
+def test_formula_discriminant_arithmetic_slips_still_broken(problem: str, broken_line: str) -> None:
+    verdict = check_transition(problem, broken_line)
+    assert (verdict.status, verdict.reason_code) == ("broken", "arithmetic_slip")
+
+
+@pytest.mark.parametrize(
+    "problem,steps",
+    [
+        ("2x^2 - 10x + 12 = 0", ["x^2 - 5x + 6 = 0", "(x - 3)(x - 2) = 0", "x = 3 or x = 2"]),
+        ("x^2 - 5x + 6 = 0", ["(x - 3)(x - 2) = 0", "x = 3 or x = 2"]),
+        (
+            "x^2 + 6x - 16 = 0",
+            ["x^2 + 6x = 16", "x^2 + 6x + 9 = 16 + 9", "(x + 3)^2 = 25", "x + 3 = 5 or x + 3 = -5", "x = 2 or x = -8"],
+        ),
+        ("x^2 - 5x + 6 = 0", ["6 = 5x - x^2", "0 = x^2 - 5x + 6", "(x - 3)(x - 2) = 0", "x = 3 or x = 2"]),
+    ],
+    ids=["divide-by-constant", "different-factor-order", "completing-the-square", "moving-terms-across"],
+)
+def test_valid_unusual_quadratic_paths_never_false_flagged(problem: str, steps: list[str]) -> None:
+    report = verify_steps(notebook(problem, steps, []))
+    assert all(s.status == "ok" for s in report.steps)
+    assert report.first_broken is None and not report.uncertain_steps
+    assert report.final_check.status == "ok"
+
+
