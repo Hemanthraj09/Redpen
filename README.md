@@ -2,7 +2,9 @@
 
 Redpen is a local web prototype for Class 10 maths students working through equations, algebraic/trigonometric expressions, right-triangle proofs, statistics, and probability. A student uploads one photo of a question and their handwritten attempt, confirms or edits the verbatim transcription, and lets SymPy check every line to locate the first step that breaks. Instead of printing the full solution, Redpen circles that line in red ink and guides the student to discover and repair the mistake themselves through a counterexample probe and a structured hint ladder.
 
-- **Demo video:** [Watch demo video (Redpen.mp4)](./Redpen.mp4)
+> **Tip:** Please use headphones while watching the demo video.
+
+- **Demo video:** [Watch demo video (Redpen.mp4)](./Redpen.mp4) _(18.88 MB, committed in repo; in the demo, Student B's replies were scripted to walk through the full hint ladder—transcription, SymPy verification, and tutor hints are live.)_
 
 ---
 
@@ -36,6 +38,8 @@ On Windows:
 winget install --exact --id Ollama.Ollama --source winget
 ollama pull qwen3.5:4b
 ```
+On macOS/Linux: install from https://ollama.com/download, then run `ollama pull qwen3.5:4b` _(note: the first pull is a large multi-gigabyte model download)_.
+
 Make sure Ollama is serving on `http://127.0.0.1:11434` (start the Ollama app or run `ollama serve`). Verify with:
 ```bash
 ollama list
@@ -61,10 +65,12 @@ cd frontend && npm run dev
 
 ### Run offline tests and CLI checks
 ```bash
-cd backend && pytest -q                                       # 219 offline unit & integration tests
-python scripts/check_ollama.py eval/Test-cases/01_missing.jpg # Live text + image smoke check
-cd backend && python -m app.transcribe ../eval/Test-cases/01_missing.jpg
-python eval/run_eval.py                                       # Runs smoke-test eval against eval/expected.json
+# from the repo root, after `bash run.sh` has created .venv
+source .venv/bin/activate          # Git Bash on Windows: source .venv/Scripts/activate
+(cd backend && python -m pytest -q)                               # 219 offline tests
+python scripts/check_ollama.py eval/Test-cases/01_missing.jpg     # live text + image check
+(cd backend && python -m app.transcribe ../eval/Test-cases/01_missing.jpg)
+python eval/run_eval.py                                           # smoke-test eval (requires eval/expected.json)
 ```
 
 ---
@@ -85,8 +91,8 @@ python eval/run_eval.py                                       # Runs smoke-test 
 All model requests are isolated in `backend/app/llm.py` using Ollama's `/api/chat` structured JSON-schema endpoint (`stream: false`, `think: false`, proxies and redirects disabled so traffic stays on `127.0.0.1`).
 
 ### Why local Ollama (`qwen3.5:4b`) instead of a hosted Gemini API?
-- **Data-usage policy & privacy:** Free-tier hosted vision APIs (such as Gemini free tier) permit prompts and uploaded images to be used for product improvement and come with strict per-project daily quotas. Running `qwen3.5:4b` locally over Ollama keeps every student notebook photo strictly on the laptop (`127.0.0.1`), avoids cloud billing/quota cutoffs, and requires zero API keys to run or review.
-- **Clean swap boundary:** Because every LLM call goes through `backend/app/llm.py`, a production deployment with paid privacy-compliant hosting can swap the provider in one file without changing SymPy verification, the hint ladder, or the leak checker.
+- **Local-only runtime:** Running `qwen3.5:4b` locally over Ollama keeps handwritten photos on the laptop (`127.0.0.1`), avoids daily API quotas, and requires no API key to run or review.
+- **Trade-off & swap boundary:** A 4B local model reads messy handwriting less accurately than a hosted frontier model—which is why the Confirm screen, Rotate controls, and **÷ Merge below** are first-class features. Because every LLM call goes through `backend/app/llm.py`, a larger hosted model can be swapped in cleanly in one file later without changing SymPy verification, the hint ladder, or the leak checker.
 
 ---
 
@@ -125,7 +131,7 @@ Additional verifier safeguards:
 
 ### Reply states and transitions
 - **Deterministic checks (no LLM):** `corrected_line` and `next_line` are verified by SymPy; `probe_values` and `probe_yesno` are checked against SymPy's computed numbers/booleans. Two arithmetic slips on a numeric probe first try a smaller value, then show the computed values and ask why they differ.
-- **Free-text replies (the one LLM judgement):** the reply classifier is the **only place** the LLM makes a judgement, mapping free text into `NO_IDEA` (advance one rung), `ASKS_FOR_ANSWER` (advance one rung up to R4; stall at R4), `ANSWERED` with `explained` / `unexplained` / `none`, or `OTHER` (re-ask; two stalls advance one rung). It is **advisory only**—every mathematical repair is strictly gated by SymPy—and its accuracy on `qwen3.5:4b` is untested beyond the 8 offline cases (`R01`–`R08`).
+- **Free-text replies (the one LLM judgement):** the reply classifier is the **only place** the LLM makes a judgement, mapping free text into `NO_IDEA` (advance one rung), `ASKS_FOR_ANSWER` (advance one rung up to R4; stall at R4), `ANSWERED` with `explained` / `unexplained` / `none`, or `OTHER` (re-ask; two stalls advance one rung). It is **advisory only**—every mathematical repair is strictly gated by SymPy. The 8 offline cases (`R01`–`R08`) use a fake LLM to test routing logic only; classifier accuracy on `qwen3.5:4b` has not been measured.
 - **Leak check & templates:** every R1–R4 tutor message is checked against the corrected line, any already-expanded expression equivalent to the corrected side, the missing difference term, bare constant answers, and the final roots (while allowing quotes of the student's own lines and unexpanded product reframes like `(x+3)(x+3)`). On a leak, Redpen retries once and then falls back to a hand-written template for that rung, so the app still functions even if Ollama is unavailable.
 
 ---
@@ -137,12 +143,12 @@ Additional verifier safeguards:
 | One-variable equations (quadratics, linear, cubic, `sqrt`, `π`, word-problem equations) | **Works** | Verified symbolically by SymPy, including explicit `π = 22/7` / `3.14` overrides, radical-squaring extraneous-root checks, and consecutive separate-line roots (`x = 2` then `x = 3`). Subscripted roots (`x₁ = 3`, `x₂ = 2`) stay `uncertain` (no false flag). |
 | Bare algebraic & trigonometric expressions (expansion, factorisation, identities, exact degrees) | **Works** | Checked with `trigsimp`/symbolic equivalence, identity-note skipping, and standard-angle (`45°/30°/60°/0°`) probes. |
 | Right-triangle SOH-CAH-TOA + Pythagoras proofs | **Works** | Isolated verifier (`triangle.py`) handles `opp`/`adj`/`hyp`/`perp`/`base` with scale factor `k` or concrete lengths. |
-| Class 10 Statistics (grouped mean/median/mode, step-deviation, ungrouped) | **Works** | Exact rational SymPy verifier (`stats.py`) checks class marks, cumulative frequencies, median/modal class, step-deviation `* h`, and arithmetic steps. _Thin live coverage: smoke-tested on 3 handwritten photos (`stat1`–`stat3`) + offline unit tests._ |
-| Class 10 Probability (dice, coins, balls, 52-card deck, complement) | **Works** | Exact finite sample-space verifier (`probability.py`) checks total outcomes, listed outcomes, and exact `P(E)` ratios. _Thin live coverage: smoke-tested on 2 handwritten photos (`prob1`–`prob2`) + offline unit tests._ |
+| Class 10 Statistics (grouped mean/median/mode, step-deviation, ungrouped) | **Partial** | Exact rational SymPy verifier (`stats.py`) checks class marks, cumulative frequencies, median/modal class, step-deviation `* h`, and arithmetic steps. _Thin live coverage: smoke-tested on 3 handwritten photos (`stat1`–`stat3`) + offline unit tests._ |
+| Class 10 Probability (dice, coins, balls, 52-card deck, complement) | **Partial** | Exact finite sample-space verifier (`probability.py`) checks total outcomes, listed outcomes, and exact `P(E)` ratios. _Thin live coverage: smoke-tested on 2 handwritten photos (`prob1`–`prob2`) + offline unit tests._ |
 | Continuation after repairing a line + final-answer check | **Works** | Reuses the same verifier; checks final roots/values against the original question. |
 | Verbatim transcription + Confirm/Edit screen + SHA-256 cache | **Works** | Includes pre-upload **Rotate left / Rotate right**, one-click **÷ Merge below**, and instant cached repeats. |
 | Hint ladder (R1–R5), counterexample probes, leak check, templated fallbacks | **Works** | Verified across 219 offline tests and live local Ollama sessions (full R1–R5 ladder works from templates even if Ollama is down). |
-| Other Class 10 topics (AP, coordinate geometry, 2-variable systems, geometry) | **Partial** | Never rejected as out-of-scope: SymPy checks numeric arithmetic chains and asks clarifying `uncertain` prompts on symbolic/geometric steps it cannot prove. |
+| Other Class 10 topics (AP, coordinate geometry, 2-variable systems, geometry) | **Not attempted (falls back to `uncertain`)** | No dedicated symbolic verifier; numeric arithmetic chains still check in SymPy, and unverified symbolic/geometric steps enter `blocked_uncertain` (clarifying questions) rather than guessing. Non-maths photos return `out_of_scope`. |
 | Sideways phone photos, tall double-fractions, HEIC uploads | **Partial** | EXIF-stripped sideways photos rotate upright on Upload (**Rotate left / Rotate right**); split stacked fractions combine in one click via **÷ Merge below** on Confirm; non-JPEG/PNG uploads (such as raw iPhone HEIC) return a clean `422` message. |
 | Ambiguous handwriting detection (`unclear` + `alt_readings`) | **Partial** | Local `qwen3.5:4b` tends to be over-confident on mildly ambiguous glyphs and marks them `clear`; the Confirm screen lets the student fix any misread sign before verification. |
 | Local model phrasing & latency | **Partial** | `qwen3.5:4b` runs fully offline (~6–17 s first transcription, <0.05 s cached, ~2–4 s per tutor turn on laptop hardware). |
@@ -156,16 +162,16 @@ Additional verifier safeguards:
 ## Evaluation
 
 Redpen ships with:
-1. **Offline test suite (`cd backend && pytest -q`):** **219 passed** (~24 s total, zero network), organized across 8 test modules:
+1. **Offline test suite (`(cd backend && python -m pytest -q)`):** **219 passed** (~24 s total, zero network), organized across 8 test modules (exact counts verified via `pytest --collect-only -q`):
    - `tests/test_verifier.py` (**72**): core quadratic transition/report/timeout fixtures (`V01`–`V29`), probes (`PR1`–`PR4`), final checks (`F1`–`F3`), quadratic-formula discriminant chains & anchor preservation, valid-but-unusual quadratic paths, separate-line roots lookahead & `lost_root` guards, rational/surd/arrow/variable-chain cases, and `==` mutation safety.
-   - `tests/test_tutor.py` (**43**): leak checks (`L01`–`L10` + punctuation regressions + fallback-template & `lost_root` leak safety), reply classification (`R01`–`R08`), ladder transitions & `FakeLLM` fast/confused student paths (`T01`–`T16`), prompt-privacy assertions, Ollama-down upload/stale-session error checks, and FastAPI routes.
+   - `tests/test_tutor.py` (**43**): leak checks (`L01`–`L10` + punctuation regressions + fallback-template & `lost_root` leak safety), reply classification (`R01`–`R08` with a fake LLM), ladder transitions & `FakeLLM` fast/confused student paths (`T01`–`T16`), prompt-privacy assertions, Ollama-down upload/stale-session error checks, and FastAPI routes.
    - `tests/test_w1a.py` (**39**): linear, cubic, `sqrt`, `π`/`22/7`/`3.14`, radical squaring + extraneous roots, word-problem anchoring, stray LaTeX handling, and extended leak checks (`L11`–`L23`).
    - `tests/test_w1b.py` (**42**): bare algebraic/trig expressions, exact degrees, trig identities, stacked `//` fractions, single-trig equations, heights & distances word problems, constant `arithmetic_slip`, and trig leak checks (`L24`–`L30`).
    - `tests/test_triangle.py` (**11**): right-triangle SOH-CAH-TOA + Pythagoras proofs, 5 mistake types, R1–R5 repair + continuation, and non-interference with identity-only trig.
    - `tests/test_stats_prob.py` (**9**): Class 10 probability (dice, coins, balls, cards, complement, verbatim-raw protection), statistics (grouped mean/median/mode, step-deviation missing `* h`, ungrouped mean), and general `class10_maths` non-refusal.
    - `tests/test_transcribe.py` (**2**): verbatim caching, EXIF transpose, and Ollama retry/payload handling.
    - `tests/test_eval.py` (**1**): eval harness scoring and `--include-heldout` isolation.
-2. **Handwritten smoke-test harness (`eval/run_eval.py`):** reads owner-authored ground-truth labels from `eval/expected.json`, runs transcription + SymPy verification on `eval/Test-cases/*` (and `eval/heldout/*` only when `--include-heldout` is passed), and writes `eval/RESULTS.md` reporting step-level transcription exact match (whitespace-canonicalised), first-broken-step match, false flags, and uncertain counts separately. **This is a small smoke test, not an accuracy claim.** _(Run `python eval/run_eval.py` after authoring `eval/expected.json` to generate `eval/RESULTS.md`.)_
+2. **Handwritten smoke-test harness (`eval/run_eval.py`) & sample set (`eval/Test-cases/`):** The repo includes the harness (`eval/run_eval.py`, verified offline by `tests/test_eval.py`) and 21 handwritten notebook photos in `eval/Test-cases/` (quadratics, cubics, `sqrt`, `π`, trig, right-triangle proofs, statistics, and probability) that were exercised live against Ollama + SymPy during development (summarized in **What to try first** above). **What is not in the repo:** a labelled `eval/expected.json` ground-truth file, a held-out split, and a generated `eval/RESULTS.md` report have not been added yet, so no quantitative OCR/break accuracy number is claimed. Supplying an `eval/expected.json` pointing to `Test-cases/<photo>` lets `python eval/run_eval.py` compute step exact-match, first-broken-step match, false flags, and uncertain counts separately.
 
 ---
 
